@@ -1,0 +1,54 @@
+Query all_lists() -> Seq<ListRow>  // L-IR v1, todo.mesa:37:1
+  Limit 100
+    Project ListRow {id, title}
+      IndexScan lists.by_title prefix()
+
+Query open_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v1, todo.mesa:43:1
+  Limit 500
+    Project TodoRow {id, title, done, priority, due, created}
+      IndexScan todos.by_list prefix(list_id = $list, done = false)
+
+Query done_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v1, todo.mesa:49:1
+  Limit 100
+    Project TodoRow {id, title, done, priority, due, created}
+      IndexScan todos.by_list prefix(list_id = $list, done = true)
+
+Query urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v1, todo.mesa:55:1
+  Limit 100
+    Project TodoRow {id, title, done, priority, due, created}
+      Filter priority == Priority.high
+        IndexScan todos.by_list prefix(list_id = $list, done = false)
+
+Query get_todo(todo: Id<todos>) -> Option<TodoRow>  // L-IR v1, todo.mesa:62:1
+  Project TodoRow {id, title, done, priority, due, created}
+    Get todos $todo
+
+Txn create_list(title: str[..80]) -> Id<lists>  // L-IR v1, todo.mesa:67:1
+  If $title == "" Abort(EmptyTitle)
+  let id = Insert lists {title = $title, created = now()}
+  Return id
+
+Txn add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timestamp?) -> Id<todos>  // L-IR v1, todo.mesa:73:1
+  If $title == "" Abort(EmptyTitle)
+  Get lists $list else Abort(ListNotFound)
+  let id = Insert todos {list_id = $list, title = $title, done = false, priority = $priority, due = $due, created = now()}
+  Return id
+
+Txn set_done(todo: Id<todos>, done: bool)  // L-IR v1, todo.mesa:82:1
+  Get todos $todo else Abort(NotFound)
+  Update todos $todo {done = $done}
+
+Txn rename_todo(todo: Id<todos>, title: str[..200])  // L-IR v1, todo.mesa:87:1
+  If $title == "" Abort(EmptyTitle)
+  Get todos $todo else Abort(NotFound)
+  Update todos $todo {title = $title}
+
+Txn delete_todo(todo: Id<todos>)  // L-IR v1, todo.mesa:93:1
+  Get todos $todo else Abort(NotFound)
+  Delete todos $todo
+
+Txn delete_list(list: Id<lists>)  // L-IR v1, todo.mesa:98:1
+  Get lists $list else Abort(NotFound)
+  If exists(IndexScan todos.by_list prefix(list_id = $list)) Abort(NotEmpty)
+  Delete lists $list
+

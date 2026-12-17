@@ -61,6 +61,7 @@ version = "0.1.0"
 dependencies = [
  "codespan-reporting",
  "mesa-check",
+ "mesa-ir",
  "mesa-syntax",
  "serde",
  "toml",

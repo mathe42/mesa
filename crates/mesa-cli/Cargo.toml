@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 mesa-syntax.workspace = true
 mesa-check.workspace = true
+mesa-ir.workspace = true
 codespan-reporting = "0.13"
 serde.workspace = true
 toml = "1"

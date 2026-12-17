@@ -1,4 +1,4 @@
-//! The `mesa` command line tool. In S1 it offers `mesa check`.
+//! The `mesa` command line tool: `mesa check` and `mesa explain`.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use codespan_reporting::diagnostic as cs;
 use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term::termcolor::{ColorChoice, StandardStream};
 use codespan_reporting::term::{self, Chars, Config, Styles, StylesWriter};
+use mesa_ir::lir;
 use mesa_syntax::Diagnostic;
 use serde::Deserialize;
 
@@ -15,11 +16,13 @@ const USAGE: &str = "\
 Aufruf: mesa <Befehl> [Argumente]
 
 Befehle:
-  check <pfad>   prüft ein Projekt (Verzeichnis mit mesa.toml) oder eine .mesa-Datei
+  check <pfad>                    prüft ein Projekt (Verzeichnis mit mesa.toml) oder eine .mesa-Datei
+  explain <op> [<pfad>] [--json]  zeigt die L-IR einer Abfrage oder Transaktion;
+                                  <pfad> ist standardmäßig das aktuelle Verzeichnis
 
 Optionen:
-  -h, --help     zeigt diese Hilfe
-  -V, --version  zeigt die Version";
+  -h, --help                      zeigt diese Hilfe
+  -V, --version                   zeigt die Version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +33,7 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["check", path] => check(Path::new(path)),
+        ["explain", rest @ ..] => explain(rest),
         ["-h" | "--help"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -56,10 +60,18 @@ struct ProjectSection {
     sources: Vec<String>,
 }
 
-/// A project to check: its name and its source files with display names.
+/// A project to check: its name and its source files.
 struct Project {
     name: String,
-    sources: Vec<(String, PathBuf)>,
+    sources: Vec<SourceFile>,
+}
+
+struct SourceFile {
+    /// The name as listed in `mesa.toml` (or the file name of a single file).
+    name: String,
+    /// The path shown in diagnostics.
+    display: String,
+    path: PathBuf,
 }
 
 fn load_project(path: &Path) -> Result<Project, String> {
@@ -78,7 +90,11 @@ fn load_project(path: &Path) -> Result<Project, String> {
             .project
             .sources
             .iter()
-            .map(|s| (format!("{base}/{s}"), path.join(s)))
+            .map(|s| SourceFile {
+                name: s.clone(),
+                display: format!("{base}/{s}"),
+                path: path.join(s),
+            })
             .collect();
         Ok(Project {
             name: manifest.project.name,
@@ -89,9 +105,17 @@ fn load_project(path: &Path) -> Result<Project, String> {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let file_name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok(Project {
             name,
-            sources: vec![(path.to_string_lossy().into_owned(), path.to_path_buf())],
+            sources: vec![SourceFile {
+                name: file_name,
+                display: path.to_string_lossy().into_owned(),
+                path: path.to_path_buf(),
+            }],
         })
     } else {
         Err(format!(
@@ -101,62 +125,115 @@ fn load_project(path: &Path) -> Result<Project, String> {
     }
 }
 
-fn check(path: &Path) -> ExitCode {
+/// Parses, checks and lowers a project. On failure the diagnostics are
+/// printed and the exit code is returned.
+fn compile(path: &Path) -> Result<(Project, lir::Module), ExitCode> {
     let project = match load_project(path) {
         Ok(p) => p,
         Err(msg) => {
             eprintln!("fehler: {msg}");
-            return ExitCode::from(2);
+            return Err(ExitCode::from(2));
         }
     };
 
     let mut files = SimpleFiles::new();
     let mut parsed = Vec::new();
     let mut diags = Vec::new();
-    for (display, file_path) in &project.sources {
-        let text = match std::fs::read_to_string(file_path) {
+    for source in &project.sources {
+        let text = match std::fs::read_to_string(&source.path) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("fehler: {display} lässt sich nicht lesen: {e}");
-                return ExitCode::from(2);
+                eprintln!("fehler: {} lässt sich nicht lesen: {e}", source.display);
+                return Err(ExitCode::from(2));
             }
         };
-        let id = files.add(display.clone(), text);
+        let id = files.add(source.display.clone(), text);
         match mesa_syntax::parse(id, files.get(id).expect("just added").source()) {
             Ok(file) => parsed.push(file),
             Err(d) => diags.push(d),
         }
     }
 
-    let program = if diags.is_empty() {
+    if diags.is_empty() {
         match mesa_check::check(parsed) {
-            Ok(p) => Some(p),
-            Err(d) => {
-                diags = d;
-                None
+            Ok(program) => {
+                let sources: Vec<mesa_check::Source<'_>> = project
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .map(|(id, s)| mesa_check::Source {
+                        name: &s.name,
+                        text: files.get(id).expect("added above").source(),
+                    })
+                    .collect();
+                let module = mesa_check::lower(&program, &project.name, &sources);
+                return Ok((project, module));
             }
+            Err(d) => diags = d,
         }
-    } else {
-        None
-    };
+    }
+    emit(&files, &diags);
+    eprintln!("mesa check: {} Fehler in {}", diags.len(), project.name);
+    Err(ExitCode::from(1))
+}
 
-    match program {
-        Some(p) => {
+fn check(path: &Path) -> ExitCode {
+    match compile(path) {
+        Ok((project, module)) => {
+            let queries = module
+                .ops
+                .iter()
+                .filter(|o| matches!(o, lir::Op::Query(_)))
+                .count();
             println!(
                 "ok: {} – {} Tabellen, {} Abfragen, {} Transaktionen",
                 project.name,
-                p.schema.tables.len(),
-                p.queries().count(),
-                p.txns().count()
+                module.schema.tables.len(),
+                queries,
+                module.ops.len() - queries
             );
             ExitCode::SUCCESS
         }
-        None => {
-            emit(&files, &diags);
-            eprintln!("mesa check: {} Fehler in {}", diags.len(), project.name);
-            ExitCode::from(1)
-        }
+        Err(code) => code,
     }
+}
+
+/// `mesa explain <op> [<pfad>] [--json]`: the L-IR of one operation. The
+/// P-IR follows in S4 (ADR 0008).
+fn explain(args: &[&str]) -> ExitCode {
+    let json = args.contains(&"--json");
+    let rest: Vec<&str> = args.iter().copied().filter(|a| *a != "--json").collect();
+    let (op, path) = match rest.as_slice() {
+        [op] if !op.starts_with('-') => (*op, "."),
+        [op, path] if !op.starts_with('-') && !path.starts_with('-') => (*op, *path),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let (project, module) = match compile(Path::new(path)) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
+    let Some(found) = module.op(op) else {
+        let known: Vec<String> = module
+            .ops
+            .iter()
+            .map(|o| format!("`{}`", o.name()))
+            .collect();
+        eprintln!(
+            "fehler: {} hat keine Operation `{op}`; bekannt sind {}",
+            project.name,
+            known.join(", ")
+        );
+        return ExitCode::from(2);
+    };
+    if json {
+        print!("{}", found.to_json());
+    } else {
+        print!("{found}");
+    }
+    ExitCode::SUCCESS
 }
 
 fn to_codespan(d: &Diagnostic) -> cs::Diagnostic<usize> {
