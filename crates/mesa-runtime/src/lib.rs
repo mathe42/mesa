@@ -9,8 +9,10 @@
 //! - [`Store::read`] and [`Store::write`]: transactions. A write reads the
 //!   clock once, makes its time strictly monotone, and commits rows,
 //!   counters and time together or not at all;
-//! - [`prefix_scan`], [`get_row`] and the methods of [`Write`]: table and
-//!   index access with the key encoding of `mesa-codec`.
+//! - [`prefix_scan`] (with filter, over `i/` and `iu/` indexes),
+//!   [`prefix_exists`], [`key_exists`], [`get_row`] and the methods of
+//!   [`Write`]: table and index access with the key encoding of
+//!   `mesa-codec`.
 //!
 //! Threads, sockets and the protocol come in S4. [`Store::write`] is the
 //! place the writer thread will call.
@@ -22,8 +24,9 @@ mod store;
 pub use env::open_env;
 pub use error::{RtError, TxnError};
 pub use store::{
-    FORMAT_VERSION, IdKeys, Index, IndexSpec, Rows, Store, StoreSpec, Table, TableSpec,
-    UniqueIndex, Write, get_row, index_entries, prefix_scan, table_rows, unique_entries,
+    FORMAT_VERSION, IdKeys, Index, IndexSpec, Rows, ScanIndex, Store, StoreSpec, Table, TableSpec,
+    UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan, table_rows,
+    unique_entries,
 };
 
 /// The read transaction handed to read building blocks.

@@ -202,6 +202,7 @@ pub fn open_todos(txn: &RoTxn, db: &Dbs, list: u64) -> Result<Rows<TodoRow>, RtE
         &db.todos,
         &prefix,
         500,
+        |_, _: &TodosRow| true,
         |id, row: TodosRow| TodoRow {
             id,
             title: row.title,

@@ -541,42 +541,122 @@ pub fn get_row<R: DeserializeOwned>(
     }
 }
 
+/// An index that a prefix scan can walk: `i/` or `iu/`. Sealed; the two
+/// kinds differ only in where an entry keeps its row key.
+pub trait ScanIndex: sealed::Sealed {
+    #[doc(hidden)]
+    fn db(&self) -> Db;
+    /// The row key of an entry whose key starts with a prefix of
+    /// `prefix_len` bytes.
+    #[doc(hidden)]
+    fn row_key(key: &[u8], value: &[u8], prefix_len: usize) -> Result<u64, RtError>;
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Index {}
+    impl Sealed for super::UniqueIndex {}
+}
+
+impl ScanIndex for Index {
+    fn db(&self) -> Db {
+        self.db
+    }
+
+    /// `i/`: the row key is appended to the index fields.
+    fn row_key(key: &[u8], _value: &[u8], prefix_len: usize) -> Result<u64, RtError> {
+        key.len()
+            .checked_sub(8)
+            .filter(|&start| start >= prefix_len)
+            .map(|start| u64::from_be_bytes(key[start..].try_into().expect("8 bytes")))
+            .ok_or_else(|| RtError::Corrupt("Indexeintrag ohne Zeilenschlüssel".into()))
+    }
+}
+
+impl ScanIndex for UniqueIndex {
+    fn db(&self) -> Db {
+        self.db
+    }
+
+    /// `iu/`: the value is the row key.
+    fn row_key(_key: &[u8], value: &[u8], _prefix_len: usize) -> Result<u64, RtError> {
+        value
+            .try_into()
+            .map(u64::from_be_bytes)
+            .map_err(|_| RtError::Corrupt("Wert eines eindeutigen Index hat nicht 8 Bytes".into()))
+    }
+}
+
+/// The entries of an index whose keys start with `prefix`, in key order.
+/// LMDB rejects an empty key for positioning, so the empty prefix (an
+/// index access without arguments, like `lists.by_title()`) walks the
+/// whole index.
+fn entries<'t>(txn: &'t RoTxn, db: Db, prefix: &KeyBuf) -> Result<Entries<'t>, RtError> {
+    Ok(if prefix.as_bytes().is_empty() {
+        Box::new(db.iter(txn)?)
+    } else {
+        Box::new(db.prefix_iter(txn, prefix.as_bytes())?)
+    })
+}
+
+type Entries<'t> = Box<dyn Iterator<Item = heed::Result<(&'t [u8], &'t [u8])>> + 't>;
+
 /// All rows whose index entries start with `prefix`, in index order: the
-/// building block of an index access. At most `limit` rows are mapped; if
-/// there are more, the result is marked `truncated`. `map` receives the
-/// row key and the row.
-pub fn prefix_scan<R: DeserializeOwned, T>(
+/// building block of an index access. Rows for which `filter` is false
+/// are skipped before they count; at most `limit` rows are mapped, and if
+/// another row passes the filter the result is marked `truncated`
+/// (`spec/semantics.md`, section 3.4). `filter` and `map` receive the row
+/// key and the row.
+pub fn prefix_scan<I: ScanIndex, R: DeserializeOwned, T>(
     txn: &RoTxn,
-    index: &Index,
+    index: &I,
     table: &Table,
     prefix: &KeyBuf,
     limit: usize,
+    mut filter: impl FnMut(u64, &R) -> bool,
     mut map: impl FnMut(u64, R) -> T,
 ) -> Result<Rows<T>, RtError> {
     let mut rows = Vec::new();
     let mut truncated = false;
-    for entry in index.db.prefix_iter(txn, prefix.as_bytes())? {
-        let (key, _) = entry?;
-        if rows.len() == limit {
-            truncated = true;
-            break;
-        }
-        let id_bytes = key
-            .len()
-            .checked_sub(8)
-            .filter(|&start| start >= prefix.as_bytes().len())
-            .map(|start| &key[start..])
-            .ok_or_else(|| RtError::Corrupt("Indexeintrag ohne Zeilenschlüssel".into()))?;
-        let id = u64::from_be_bytes(id_bytes.try_into().expect("8 bytes"));
-        let row = get_row(txn, table, id)?.ok_or_else(|| {
+    let prefix_len = prefix.as_bytes().len();
+    for entry in entries(txn, index.db(), prefix)? {
+        let (key, value) = entry?;
+        let id = I::row_key(key, value, prefix_len)?;
+        let row: R = get_row(txn, table, id)?.ok_or_else(|| {
             RtError::Corrupt(format!(
                 "Indexeintrag zeigt auf fehlende Zeile {}",
                 table.name
             ))
         })?;
+        if !filter(id, &row) {
+            continue;
+        }
+        if rows.len() == limit {
+            truncated = true;
+            break;
+        }
         rows.push(map(id, row));
     }
     Ok(Rows { rows, truncated })
+}
+
+/// Whether any index entry starts with `prefix`: `exists` over an index
+/// access. Neither the row nor its key is decoded.
+pub fn prefix_exists<I: ScanIndex>(
+    txn: &RoTxn,
+    index: &I,
+    prefix: &KeyBuf,
+) -> Result<bool, RtError> {
+    match entries(txn, index.db(), prefix)?.next() {
+        None => Ok(false),
+        Some(entry) => entry.map(|_| true).map_err(RtError::from),
+    }
+}
+
+/// Whether the table has a row with this key: `exists` over `get` and the
+/// check of a `ref`. The row is not decoded.
+pub fn key_exists(txn: &RoTxn, table: &Table, id: u64) -> Result<bool, RtError> {
+    Ok(table.db.get(txn, &u64_bytes(id))?.is_some())
 }
 
 /// Every entry of an index as (key bytes): for invariant checks in tests.
