@@ -9,7 +9,9 @@ use std::path::Path;
 use std::str::FromStr;
 use mesa_client::{Aborts, Client};
 use serde::{Deserialize, Serialize};
-pub use mesa_client::{Error, Exchange, NoAbort, RequestId, Rows, SocketExchange};
+pub use mesa_client::{
+    Error, ErrorCode, Exchange, NoAbort, RequestId, Rows, SocketExchange,
+};
 
 /// The method IDs (`spec/protocol.md`, section 3.1).
 pub mod method {

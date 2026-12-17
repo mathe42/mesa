@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use mesa_proto::frame::{
-    ErrorCode, FLAG_TRUNCATED, RESPONSE_HEADER_LEN, RequestHeader, Response, ResponseHeader, Status,
+    FLAG_TRUNCATED, RESPONSE_HEADER_LEN, RequestHeader, Response, ResponseHeader, Status,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use mesa_proto::frame::RequestId;
+pub use mesa_proto::frame::{ErrorCode, RequestId};
 
 /// The largest response payload the client accepts: 16 MiB.
 pub const MAX_RESPONSE: u32 = 16 << 20;
