@@ -1,0 +1,9 @@
+[package]
+name = "mesa-syntax"
+description = "Lexer, parser and AST with source spans for the Mesa language"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

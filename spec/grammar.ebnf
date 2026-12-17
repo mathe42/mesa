@@ -1,0 +1,122 @@
+(* Mesa – Grammatik der Sprache im MVP
+   Stand: S1, MVP-Konzept 0.3, Abschnitt 3.
+
+   Schreibweise: ISO-EBNF.  "x" ist ein Terminal, [ a ] optional,
+   { a } beliebig oft, ( a | b ) Auswahl.
+
+   Die Grammatik ist an zwei Stellen absichtlich weiter als die Sprache,
+   damit die Typprüfung eigene Diagnosen geben kann:
+   - abort ohne Namen wird geparst (M2203),
+   - als Zugriff einer Abfrage ist jede Methode erlaubt, auch insert,
+     update und delete (M2106).
+   Alles Weitere, was nicht syntaktisch ist (Typen, Präfixe, limit-Pflicht,
+   ...), prüft mesa-check; die Codes stehen in spec/diagnostics.md. *)
+
+
+(* ===== Lexik ========================================================= *)
+
+(* Leerraum (Leerzeichen, Tab, CR, LF) trennt Symbole und ist sonst
+   bedeutungslos; Zeilenumbrüche haben keine Sonderrolle.
+   Kommentare reichen von "//" bis zum Zeilenende. *)
+
+ident     = ( letter | "_" ) , { letter | digit | "_" } ;   (* kein Schlüsselwort *)
+letter    = "a" | ... | "z" | "A" | ... | "Z" ;              (* nur ASCII *)
+digit     = "0" | ... | "9" ;
+int       = digit , { digit } ;                              (* höchstens 2^64 - 1 *)
+string    = '"' , { ? jedes Zeichen außer '"' und Zeilenumbruch ? } , '"' ;
+                                                             (* keine Escapes *)
+
+(* Schlüsselwörter, sämtlich reserviert:
+     enum table record query txn key ref index unique
+     let else abort if return and or not true false auto exists now
+     filter map limit get insert update delete
+     ctx                      (reserviert für Sitzungen, im MVP ungenutzt)
+
+   Eingebaute Typnamen (keine Schlüsselwörter, aber nicht neu vergebbar):
+     bool i64 u64 timestamp str Id Seq Option *)
+
+
+(* ===== Datei ========================================================= *)
+
+file      = { item } ;
+item      = enum_decl | table_decl | record_decl | query_decl | txn_decl ;
+
+
+(* ===== Schema (3.1, 3.2) ============================================= *)
+
+enum_decl   = "enum" , ident , "{" , ident , { "," , ident } , [ "," ] , "}" ;
+
+table_decl  = "table" , ident , "{" , { field_decl | index_decl } , "}" ;
+field_decl  = ident , ":" , type , [ "key" | ref_attr ] ;
+ref_attr    = "ref" , ident , "." , ident ;
+index_decl  = "index" , ident , "(" , ident , { "," , ident } , [ "," ] , ")" ,
+              [ "unique" ] ;
+
+record_decl = "record" , ident , "{" , { ident , ":" , type } , "}" ;
+
+type        = base_type , [ "?" ] ;
+base_type   = "str" , "[" , ".." , int , "]"
+            | ident , "<" , type , ">"           (* Id<T>, Seq<R>, Option<R> *)
+            | ident ;                            (* bool, i64, u64, timestamp, Enum, Record *)
+
+
+(* ===== Abfragen (3.3) ================================================ *)
+
+query_decl  = "query" , ident , params , "->" , type , "{" , pipeline , "}" ;
+params      = "(" , [ param , { "," , param } , [ "," ] ] , ")" ;
+param       = ident , ":" , type ;
+
+(* Jeder Teil höchstens einmal und in dieser Reihenfolge (M1006). *)
+pipeline    = call ,
+              [ "|>" , "filter" , cond ] ,
+              [ "|>" , "map" , "{" , [ ident , { "," , ident } , [ "," ] ] , "}" ] ,
+              [ "|>" , "limit" , int ] ;
+
+
+(* ===== Zugriffe ====================================================== *)
+
+call        = ident , "." , method ;
+method      = "get" , args
+            | "delete" , args
+            | "update" , args , assigns
+            | "insert" , assigns
+            | ident , args ;                     (* Indexzugriff *)
+args        = "(" , [ arg , { "," , arg } , [ "," ] ] , ")" ;
+arg         = [ ident , "=" ] , expr ;           (* benannt: Indexfeld *)
+assigns     = "{" , [ assign , { "," , assign } , [ "," ] ] , "}" ;
+assign      = ident , [ ":" , expr ] ;           (* "f" allein heißt "f: f" *)
+
+
+(* ===== Bedingungen und Ausdrücke ===================================== *)
+
+(* Bindung von schwach nach stark: or, and, not. *)
+cond        = cond_and , { "or" , cond_and } ;
+cond_and    = cond_unary , { "and" , cond_unary } ;
+cond_unary  = "not" , cond_unary
+            | "(" , cond , ")"
+            | "exists" , "(" , call , ")"
+            | expr , cmp_op , expr ;
+cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+
+expr        = int
+            | "-" , int
+            | string                             (* auch Enum-Variante, je nach Gegenseite *)
+            | "true" | "false"
+            | "now" , "(" , ")"
+            | "auto"
+            | ident , [ "." , ident ] ;          (* Parameter, Variable, Feld, Zeile.Feld *)
+
+
+(* ===== Transaktionen (3.4) =========================================== *)
+
+txn_decl    = "txn" , ident , params , [ "->" , type ] , "{" , { stmt } , "}" ;
+
+(* return darf nur als letzte Anweisung stehen (M1007). *)
+stmt        = "let" , ident , "=" , call , [ "else" , abort ]
+            | "if" , cond , "{" , abort , "}"
+            | "return" , expr
+            | call ;                             (* update, delete *)
+
+(* Der Name fehlt, wenn auf "abort" ein Name mit "." folgt (Beginn der
+   nächsten Anweisung) oder kein Name. *)
+abort       = "abort" , [ ident ] ;
