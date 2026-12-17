@@ -36,3 +36,24 @@ jobs:
         working-directory: examples/todo
       - run: cargo clippy --all-targets -- -D warnings
         working-directory: examples/todo
+      # The benchmarks of S6 (ADR 0016): their own workspace next to the
+      # generat. Built and checked here, never measured. The smoke test
+      # compares Mesa (socket and in process) and SQLite; bench-check
+      # compares PostgreSQL too (preinstalled on the runner, Unix socket),
+      # on the tiny data set, and fails on any difference.
+      - run: cargo fmt --check
+        working-directory: benches
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: benches
+      - run: cargo test
+        working-directory: benches
+      - name: Start PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          until pg_isready -q -h /var/run/postgresql; do sleep 1; done
+          sudo -u postgres psql -q -c "CREATE ROLE runner SUPERUSER LOGIN"
+          sudo -u postgres createdb -O runner runner
+      - run: cargo run --bin bench-prepare -- --size tiny --pg "host=/var/run/postgresql dbname=runner"
+        working-directory: benches
+      - run: cargo run --bin bench-check -- --size tiny --server ../target/debug/todo-server --pg "host=/var/run/postgresql dbname=runner"
+        working-directory: benches
