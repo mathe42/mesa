@@ -35,9 +35,9 @@ pub use error::{RtError, TxnError};
 pub use server::{ServerConfig, main, parse_args, parse_size, run, serve, serve_connection};
 pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
-    FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, Rows, ScanIndex, Store, StoreSpec, Table,
-    TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan,
-    table_rows, unique_entries,
+    FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, RequestEntry, Rows, ScanIndex, Store,
+    StoreSpec, Table, TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists,
+    prefix_exists, prefix_scan, table_rows, unique_entries,
 };
 
 pub use transport::{

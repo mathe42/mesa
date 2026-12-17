@@ -205,3 +205,35 @@ fn a_runtime_error_leaves_no_entry() {
         .unwrap();
     assert_eq!(ok.status, Status::Ok);
 }
+
+#[test]
+fn request_entries_list_what_is_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = CountingClock::default();
+    clock.time.store(42, Ordering::SeqCst);
+    let mut store = open(dir.path(), &clock);
+    assert!(store.request_entries().unwrap().is_empty());
+    let ok = run(&mut store, rid(2), "X");
+    let abort = run(&mut store, rid(1), "");
+    let reads = clock.reads();
+    let entries = store.request_entries().unwrap();
+    assert_eq!(
+        clock.reads(),
+        reads,
+        "reading entries does not read the clock"
+    );
+    assert_eq!(entries.len(), 2);
+    // In key order: rid(1) before rid(2).
+    assert_eq!(entries[0].0, rid(1));
+    assert_eq!(entries[0].1.response, abort);
+    assert_eq!(entries[1].0, rid(2));
+    assert_eq!(entries[1].1.response, ok);
+    assert_eq!(entries[1].1.method, CREATE_LIST);
+    assert_eq!(entries[1].1.time, 42);
+    assert_eq!(
+        entries[1].1.fingerprint,
+        mesa_proto::payload::fingerprint(b"X")
+    );
+    // The abort has the time the transaction would have had.
+    assert_eq!(entries[0].1.time, 43);
+}

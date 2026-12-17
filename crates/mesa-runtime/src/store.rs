@@ -382,6 +382,21 @@ impl<C: Clock> Store<C> {
         read_last_time(&rtxn, self.catalog)
     }
 
+    /// Every entry of `_requests` with its request ID, in key order: for
+    /// invariant checks in tests and after a crash. Changes nothing.
+    pub fn request_entries(&self) -> Result<Vec<(RequestId, RequestEntry)>, RtError> {
+        let rtxn = self.env.read_txn()?;
+        let mut out = Vec::new();
+        for entry in self.requests.iter(&rtxn)? {
+            let (key, value) = entry?;
+            let id: [u8; 16] = key.try_into().map_err(|_| {
+                RtError::Corrupt("ein Schlüssel in `_requests` hat nicht 16 Bytes".into())
+            })?;
+            out.push((RequestId(id), RequestEntry::decode(value)?));
+        }
+        Ok(out)
+    }
+
     /// The `auto` counter of a table.
     pub fn counter(&self, table: &str) -> Result<u64, RtError> {
         let rtxn = self.env.read_txn()?;
@@ -399,11 +414,15 @@ pub enum Outcome {
 }
 
 /// An entry of `_requests` (`spec/storage.md`, section 6).
-struct RequestEntry {
-    method: u32,
-    fingerprint: [u8; 32],
-    time: i64,
-    response: Response,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestEntry {
+    pub method: u32,
+    /// SHA-256 over the canonical encoding of the parameters.
+    pub fingerprint: [u8; 32],
+    /// The time of the transaction, also of an abort.
+    pub time: i64,
+    /// The stored response: `Ok` or `Abort`.
+    pub response: Response,
 }
 
 /// The format byte of an entry in `_requests`.
