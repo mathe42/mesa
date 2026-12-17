@@ -1,0 +1,618 @@
+//! The store: one LMDB environment with the layout of `spec/storage.md`,
+//! its catalog, and read and write transactions.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use heed::types::Bytes;
+use heed::{CommitOrAbort, CommitToken, Env, OnCommit, RoTxn, RwTxn};
+use mesa_clock::{Clock, next_time};
+use mesa_codec::ids::IdPermutation;
+use mesa_codec::key::{KeyBuf, i64_bytes, u64_bytes};
+use mesa_codec::row::{decode_row, encode_row};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::env::open_env;
+use crate::{RtError, TxnError};
+
+/// The storage format version this runtime reads and writes
+/// (`spec/storage.md`).
+pub const FORMAT_VERSION: u32 = 1;
+
+/// A database with byte keys and byte values.
+pub(crate) type Db = heed::Database<'static, Bytes, Bytes>;
+
+pub(crate) const CATALOG: &str = "_catalog";
+pub(crate) const REQUESTS: &str = "_requests";
+
+const KEY_FORMAT: &[u8] = b"format";
+const KEY_SCHEMA: &[u8] = b"schema";
+const KEY_LAST_TIME: &[u8] = b"last_time";
+
+fn counter_key(table: &str) -> Vec<u8> {
+    format!("auto/{table}").into_bytes()
+}
+
+fn idkey_key(table: &str) -> Vec<u8> {
+    format!("idkey/{table}").into_bytes()
+}
+
+/// What a store holds: the schema digest and the tables with their
+/// indexes. Generated code declares it as a constant.
+#[derive(Clone, Copy, Debug)]
+pub struct StoreSpec {
+    pub schema_digest: [u8; 32],
+    pub tables: &'static [TableSpec],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TableSpec {
+    pub name: &'static str,
+    pub indexes: &'static [IndexSpec],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct IndexSpec {
+    pub name: &'static str,
+    pub unique: bool,
+}
+
+impl StoreSpec {
+    /// The names of all databases in the order they are created.
+    fn database_names(&self) -> Vec<String> {
+        let mut names = vec![CATALOG.to_string(), REQUESTS.to_string()];
+        for t in self.tables {
+            names.push(format!("t/{}", t.name));
+            for i in t.indexes {
+                let kind = if i.unique { "iu" } else { "i" };
+                names.push(format!("{kind}/{}/{}", t.name, i.name));
+            }
+        }
+        names
+    }
+}
+
+/// Where the permutation keys of a new database come from.
+pub enum IdKeys<'a> {
+    /// From the random source of the operating system.
+    Random,
+    /// Fixed per table, for tests.
+    Fixed(&'a dyn Fn(&str) -> [u8; 16]),
+}
+
+/// A table: `t/<table>` and the permutation of its `auto` keys.
+#[derive(Clone, Copy, Debug)]
+pub struct Table {
+    name: &'static str,
+    db: Db,
+    ids: IdPermutation,
+}
+
+impl Table {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The permutation behind `auto` (to show the counter of a key).
+    pub fn ids(&self) -> IdPermutation {
+        self.ids
+    }
+}
+
+/// A non-unique index `i/<table>/<index>`: key = fields, then row key.
+#[derive(Clone, Copy, Debug)]
+pub struct Index {
+    db: Db,
+}
+
+/// A unique index `iu/<table>/<index>`: key = fields, value = row key.
+#[derive(Clone, Copy, Debug)]
+pub struct UniqueIndex {
+    db: Db,
+}
+
+/// The rows of a `Seq` result and whether more rows were cut off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rows<T> {
+    pub rows: Vec<T>,
+    pub truncated: bool,
+}
+
+/// Databases created or opened in one transaction; turns them into
+/// handles that outlive it.
+struct Opened<'e>(Vec<heed::Database<'e, Bytes, Bytes>>);
+
+impl OnCommit for Opened<'_> {
+    type Committed = Vec<Db>;
+
+    fn on_commit(self, token: &CommitToken) -> Self::Committed {
+        self.0.into_iter().map(|db| db.on_commit(token)).collect()
+    }
+}
+
+/// A plain value returned from a transaction that opens databases.
+struct Plain<T>(T);
+
+impl<T> OnCommit for Plain<T> {
+    type Committed = T;
+
+    fn on_commit(self, _token: &CommitToken) -> T {
+        self.0
+    }
+}
+
+/// An open store.
+pub struct Store<C> {
+    env: Env,
+    catalog: Db,
+    dbs: HashMap<String, Db>,
+    ids: HashMap<&'static str, IdPermutation>,
+    clock: C,
+}
+
+impl<C: Clock> Store<C> {
+    /// Opens the store in `dir`, or creates it if the directory holds no
+    /// database yet (`spec/storage.md`, section 7).
+    pub fn open(
+        dir: &Path,
+        map_size: usize,
+        spec: &StoreSpec,
+        clock: C,
+        keys: IdKeys<'_>,
+    ) -> Result<Self, RtError> {
+        let names = spec.database_names();
+        let max_dbs = u32::try_from(names.len()).expect("few databases");
+        let env = open_env(dir, map_size, max_dbs)?;
+
+        let rtxn = env.read_txn()?;
+        // The main database lists the named ones; empty means new.
+        let fresh = env.open_databases_and_commit(rtxn, |o, rtxn| -> Result<_, RtError> {
+            let main = o
+                .open_database::<Bytes, Bytes>(rtxn, None)?
+                .ok_or_else(|| RtError::Corrupt("die Hauptdatenbank fehlt".into()))?;
+            Ok(CommitOrAbort::<_, ()>::Commit(Plain(main.is_empty(rtxn)?)))
+        })?;
+        let fresh = match fresh {
+            CommitOrAbort::Commit(empty) => empty,
+            CommitOrAbort::Abort(()) => unreachable!("never aborted"),
+        };
+
+        let dbs = if fresh {
+            create(&env, spec, &names, keys)?
+        } else {
+            open_existing(&env, spec, &names, dir)?
+        };
+        let dbs: HashMap<String, Db> = names.into_iter().zip(dbs).collect();
+        let catalog = dbs[CATALOG];
+
+        let rtxn = env.read_txn()?;
+        let mut ids = HashMap::new();
+        for t in spec.tables {
+            let key = catalog
+                .get(&rtxn, &idkey_key(t.name))?
+                .ok_or_else(|| missing(&format!("idkey/{}", t.name)))?;
+            let key: [u8; 16] = key
+                .try_into()
+                .map_err(|_| RtError::Corrupt(format!("`idkey/{}` hat nicht 16 Bytes", t.name)))?;
+            ids.insert(t.name, IdPermutation::new(key));
+            let counter = catalog
+                .get(&rtxn, &counter_key(t.name))?
+                .ok_or_else(|| missing(&format!("auto/{}", t.name)))?;
+            if counter.len() != 8 {
+                return Err(RtError::Corrupt(format!(
+                    "`auto/{}` hat nicht 8 Bytes",
+                    t.name
+                )));
+            }
+        }
+        if let Some(last) = catalog.get(&rtxn, KEY_LAST_TIME)?
+            && last.len() != 8
+        {
+            return Err(RtError::Corrupt("`last_time` hat nicht 8 Bytes".into()));
+        }
+        drop(rtxn);
+
+        Ok(Store {
+            env,
+            catalog,
+            dbs,
+            ids,
+            clock,
+        })
+    }
+
+    pub fn table(&self, name: &'static str) -> Option<Table> {
+        Some(Table {
+            name,
+            db: *self.dbs.get(&format!("t/{name}"))?,
+            ids: *self.ids.get(name)?,
+        })
+    }
+
+    pub fn index(&self, table: &str, index: &str) -> Option<Index> {
+        Some(Index {
+            db: *self.dbs.get(&format!("i/{table}/{index}"))?,
+        })
+    }
+
+    pub fn unique_index(&self, table: &str, index: &str) -> Option<UniqueIndex> {
+        Some(UniqueIndex {
+            db: *self.dbs.get(&format!("iu/{table}/{index}"))?,
+        })
+    }
+
+    /// Runs `f` in a read transaction: it sees the last committed state.
+    pub fn read<T>(&self, f: impl FnOnce(&RoTxn) -> Result<T, RtError>) -> Result<T, RtError> {
+        let rtxn = self.env.read_txn()?;
+        f(&rtxn)
+    }
+
+    /// Runs `f` in the write transaction. The clock is read exactly once,
+    /// before `f`; the time of the transaction is `max(clock, last + 1)`.
+    /// If `f` succeeds, the time becomes the last time and everything is
+    /// committed synchronously. If it aborts or fails, nothing is written:
+    /// no rows, no counters, no time (`spec/semantics.md`, section 5.1).
+    pub fn write<T, E>(
+        &mut self,
+        f: impl FnOnce(&mut Write<'_>) -> Result<T, TxnError<E>>,
+    ) -> Result<Result<T, E>, RtError> {
+        let txn = self.env.write_txn()?;
+        let last = read_last_time(&txn, self.catalog)?;
+        let now = next_time(self.clock.now(), last);
+        let mut w = Write {
+            txn,
+            catalog: self.catalog,
+            now,
+        };
+        match f(&mut w) {
+            Ok(value) => {
+                let Write {
+                    mut txn, catalog, ..
+                } = w;
+                catalog.put(&mut txn, KEY_LAST_TIME, &i64_bytes(now))?;
+                txn.commit()?;
+                Ok(Ok(value))
+            }
+            Err(TxnError::Abort(e)) => {
+                w.txn.abort();
+                Ok(Err(e))
+            }
+            Err(TxnError::Rt(e)) => {
+                w.txn.abort();
+                Err(e)
+            }
+        }
+    }
+
+    /// The time of the last committed transaction.
+    pub fn last_time(&self) -> Result<Option<i64>, RtError> {
+        let rtxn = self.env.read_txn()?;
+        read_last_time(&rtxn, self.catalog)
+    }
+
+    /// The `auto` counter of a table.
+    pub fn counter(&self, table: &str) -> Result<u64, RtError> {
+        let rtxn = self.env.read_txn()?;
+        read_counter(&rtxn, self.catalog, table)
+    }
+}
+
+fn missing(what: &str) -> RtError {
+    RtError::Corrupt(format!("im Katalog fehlt `{what}`"))
+}
+
+fn read_last_time(txn: &RoTxn, catalog: Db) -> Result<Option<i64>, RtError> {
+    match catalog.get(txn, KEY_LAST_TIME)? {
+        None => Ok(None),
+        Some(bytes) => {
+            let mut r = mesa_codec::key::KeyReader::new(bytes);
+            let t = r.i64()?;
+            r.finish()?;
+            Ok(Some(t))
+        }
+    }
+}
+
+fn read_counter(txn: &RoTxn, catalog: Db, table: &str) -> Result<u64, RtError> {
+    let bytes = catalog
+        .get(txn, &counter_key(table))?
+        .ok_or_else(|| missing(&format!("auto/{table}")))?;
+    let mut r = mesa_codec::key::KeyReader::new(bytes);
+    let c = r.u64()?;
+    r.finish()?;
+    Ok(c)
+}
+
+/// Creates every database and the catalog in one write transaction.
+fn create(
+    env: &Env,
+    spec: &StoreSpec,
+    names: &[String],
+    keys: IdKeys<'_>,
+) -> Result<Vec<Db>, RtError> {
+    let mut idkeys = Vec::new();
+    for t in spec.tables {
+        let key = match &keys {
+            IdKeys::Random => {
+                let mut key = [0u8; 16];
+                getrandom::fill(&mut key).map_err(|e| RtError::Random(e.to_string()))?;
+                key
+            }
+            IdKeys::Fixed(f) => f(t.name),
+        };
+        idkeys.push((t.name, key));
+    }
+    let wtxn = env.write_txn()?;
+    let created = env.create_databases_and_commit(wtxn, |o, wtxn| -> Result<_, RtError> {
+        let mut dbs = Vec::new();
+        for name in names {
+            dbs.push(o.create_database::<Bytes, Bytes>(wtxn, Some(name))?);
+        }
+        let catalog = dbs[0];
+        catalog.put(wtxn, KEY_FORMAT, &FORMAT_VERSION.to_be_bytes())?;
+        catalog.put(wtxn, KEY_SCHEMA, &spec.schema_digest)?;
+        for (table, key) in &idkeys {
+            catalog.put(wtxn, &counter_key(table), &u64_bytes(0))?;
+            catalog.put(wtxn, &idkey_key(table), key)?;
+        }
+        Ok(CommitOrAbort::<_, ()>::Commit(Opened(dbs)))
+    })?;
+    match created {
+        CommitOrAbort::Commit(dbs) => Ok(dbs),
+        CommitOrAbort::Abort(()) => unreachable!("never aborted"),
+    }
+}
+
+/// Opens an existing store: catalog first, then format, schema and every
+/// database.
+fn open_existing(
+    env: &Env,
+    spec: &StoreSpec,
+    names: &[String],
+    dir: &Path,
+) -> Result<Vec<Db>, RtError> {
+    let dir: PathBuf = dir.to_path_buf();
+    let rtxn = env.read_txn()?;
+    let opened = env.open_databases_and_commit(rtxn, |o, rtxn| -> Result<_, RtError> {
+        let catalog = o
+            .open_database::<Bytes, Bytes>(rtxn, Some(CATALOG))?
+            .ok_or(RtError::NotMesa(dir))?;
+        let format = match catalog.get(rtxn, KEY_FORMAT)? {
+            None => None,
+            Some(bytes) => {
+                Some(u32::from_be_bytes(bytes.try_into().map_err(|_| {
+                    RtError::Corrupt("`format` hat nicht 4 Bytes".into())
+                })?))
+            }
+        };
+        if format != Some(FORMAT_VERSION) {
+            return Err(RtError::Format {
+                found: format,
+                expected: FORMAT_VERSION,
+            });
+        }
+        let stored: [u8; 32] = catalog
+            .get(rtxn, KEY_SCHEMA)?
+            .ok_or_else(|| missing("schema"))?
+            .try_into()
+            .map_err(|_| RtError::Corrupt("`schema` hat nicht 32 Bytes".into()))?;
+        if stored != spec.schema_digest {
+            return Err(RtError::SchemaMismatch {
+                stored,
+                expected: spec.schema_digest,
+            });
+        }
+        let mut dbs = Vec::new();
+        for name in names {
+            dbs.push(
+                o.open_database::<Bytes, Bytes>(rtxn, Some(name))?
+                    .ok_or_else(|| RtError::Corrupt(format!("die Datenbank `{name}` fehlt")))?,
+            );
+        }
+        Ok(CommitOrAbort::<_, ()>::Commit(Opened(dbs)))
+    })?;
+    match opened {
+        CommitOrAbort::Commit(dbs) => Ok(dbs),
+        CommitOrAbort::Abort(()) => unreachable!("never aborted"),
+    }
+}
+
+/// The write transaction handed to a transaction body.
+pub struct Write<'e> {
+    txn: RwTxn<'e>,
+    catalog: Db,
+    now: i64,
+}
+
+impl Write<'_> {
+    /// The time of this transaction (`now()`).
+    pub fn now(&self) -> i64 {
+        self.now
+    }
+
+    /// Hands out the next `auto` key of the table: increments its counter
+    /// and permutes it (`spec/keys.md`, section 2).
+    pub fn next_id(&mut self, table: &Table) -> Result<u64, RtError> {
+        let counter = read_counter(&self.txn, self.catalog, table.name)?
+            .checked_add(1)
+            .ok_or_else(|| RtError::CounterExhausted(table.name.to_string()))?;
+        self.catalog
+            .put(&mut self.txn, &counter_key(table.name), &u64_bytes(counter))?;
+        Ok(table.ids.id(counter))
+    }
+
+    pub fn get_row<R: DeserializeOwned>(
+        &self,
+        table: &Table,
+        id: u64,
+    ) -> Result<Option<R>, RtError> {
+        get_row(&self.txn, table, id)
+    }
+
+    pub fn put_row<R: Serialize>(
+        &mut self,
+        table: &Table,
+        id: u64,
+        row: &R,
+    ) -> Result<(), RtError> {
+        table
+            .db
+            .put(&mut self.txn, &u64_bytes(id), &encode_row(row))?;
+        Ok(())
+    }
+
+    /// Removes a row; true if it was there.
+    pub fn delete_row(&mut self, table: &Table, id: u64) -> Result<bool, RtError> {
+        Ok(table.db.delete(&mut self.txn, &u64_bytes(id))?)
+    }
+
+    /// Adds the entry of row `id` with these index values.
+    pub fn index_put(&mut self, index: &Index, fields: &KeyBuf, id: u64) -> Result<(), RtError> {
+        index.db.put(&mut self.txn, &index_key(fields, id), &[])?;
+        Ok(())
+    }
+
+    /// Removes the entry of row `id` with these index values.
+    pub fn index_remove(&mut self, index: &Index, fields: &KeyBuf, id: u64) -> Result<(), RtError> {
+        if index.db.delete(&mut self.txn, &index_key(fields, id))? {
+            Ok(())
+        } else {
+            Err(RtError::Corrupt("ein Indexeintrag fehlt".into()))
+        }
+    }
+
+    /// The row that holds these values in a unique index, if any.
+    pub fn unique_get(&self, index: &UniqueIndex, fields: &KeyBuf) -> Result<Option<u64>, RtError> {
+        match index.db.get(&self.txn, fields.as_bytes())? {
+            None => Ok(None),
+            Some(bytes) => {
+                let mut r = mesa_codec::key::KeyReader::new(bytes);
+                let id = r.id()?;
+                r.finish()?;
+                Ok(Some(id))
+            }
+        }
+    }
+
+    pub fn unique_put(
+        &mut self,
+        index: &UniqueIndex,
+        fields: &KeyBuf,
+        id: u64,
+    ) -> Result<(), RtError> {
+        index
+            .db
+            .put(&mut self.txn, fields.as_bytes(), &u64_bytes(id))?;
+        Ok(())
+    }
+
+    pub fn unique_remove(&mut self, index: &UniqueIndex, fields: &KeyBuf) -> Result<(), RtError> {
+        if index.db.delete(&mut self.txn, fields.as_bytes())? {
+            Ok(())
+        } else {
+            Err(RtError::Corrupt(
+                "ein Eintrag eines eindeutigen Index fehlt".into(),
+            ))
+        }
+    }
+
+    /// The transaction for reading, as the read building blocks take it.
+    pub fn reader(&self) -> &RoTxn<'_> {
+        &self.txn
+    }
+}
+
+fn index_key(fields: &KeyBuf, id: u64) -> Vec<u8> {
+    let mut key = fields.as_bytes().to_vec();
+    key.extend_from_slice(&u64_bytes(id));
+    key
+}
+
+/// Reads one row.
+pub fn get_row<R: DeserializeOwned>(
+    txn: &RoTxn,
+    table: &Table,
+    id: u64,
+) -> Result<Option<R>, RtError> {
+    match table.db.get(txn, &u64_bytes(id))? {
+        None => Ok(None),
+        Some(bytes) => Ok(Some(decode_row(bytes)?)),
+    }
+}
+
+/// All rows whose index entries start with `prefix`, in index order: the
+/// building block of an index access. At most `limit` rows are mapped; if
+/// there are more, the result is marked `truncated`. `map` receives the
+/// row key and the row.
+pub fn prefix_scan<R: DeserializeOwned, T>(
+    txn: &RoTxn,
+    index: &Index,
+    table: &Table,
+    prefix: &KeyBuf,
+    limit: usize,
+    mut map: impl FnMut(u64, R) -> T,
+) -> Result<Rows<T>, RtError> {
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    for entry in index.db.prefix_iter(txn, prefix.as_bytes())? {
+        let (key, _) = entry?;
+        if rows.len() == limit {
+            truncated = true;
+            break;
+        }
+        let id_bytes = key
+            .len()
+            .checked_sub(8)
+            .filter(|&start| start >= prefix.as_bytes().len())
+            .map(|start| &key[start..])
+            .ok_or_else(|| RtError::Corrupt("Indexeintrag ohne Zeilenschlüssel".into()))?;
+        let id = u64::from_be_bytes(id_bytes.try_into().expect("8 bytes"));
+        let row = get_row(txn, table, id)?.ok_or_else(|| {
+            RtError::Corrupt(format!(
+                "Indexeintrag zeigt auf fehlende Zeile {}",
+                table.name
+            ))
+        })?;
+        rows.push(map(id, row));
+    }
+    Ok(Rows { rows, truncated })
+}
+
+/// Every entry of an index as (key bytes): for invariant checks in tests.
+pub fn index_entries(txn: &RoTxn, index: &Index) -> Result<Vec<Vec<u8>>, RtError> {
+    let mut out = Vec::new();
+    for entry in index.db.iter(txn)? {
+        out.push(entry?.0.to_vec());
+    }
+    Ok(out)
+}
+
+/// Every entry of a unique index as (key bytes, row key).
+pub fn unique_entries(txn: &RoTxn, index: &UniqueIndex) -> Result<Vec<(Vec<u8>, u64)>, RtError> {
+    let mut out = Vec::new();
+    for entry in index.db.iter(txn)? {
+        let (key, value) = entry?;
+        let id = u64::from_be_bytes(value.try_into().map_err(|_| {
+            RtError::Corrupt("Wert eines eindeutigen Index hat nicht 8 Bytes".into())
+        })?);
+        out.push((key.to_vec(), id));
+    }
+    Ok(out)
+}
+
+/// Every row of a table with its key.
+pub fn table_rows<R: DeserializeOwned>(
+    txn: &RoTxn,
+    table: &Table,
+) -> Result<Vec<(u64, R)>, RtError> {
+    let mut out = Vec::new();
+    for entry in table.db.iter(txn)? {
+        let (key, value) = entry?;
+        let mut r = mesa_codec::key::KeyReader::new(key);
+        let id = r.id()?;
+        r.finish()?;
+        out.push((id, decode_row(value)?));
+    }
+    Ok(out)
+}
