@@ -1,0 +1,23 @@
+[package]
+name = "todo-web"
+description = "todo-web: the HTTP bridge of the TODO example between index.html and the generated client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "todo-web"
+path = "src/main.rs"
+
+[dependencies]
+todo-client = { path = "../../../target/mesa/todo/client" }
+# Request line and headers (ADR 0015): maintained, no dependencies. The
+# rest of the small HTTP/1.1 server is in src/http.rs.
+httparse = "1.10"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

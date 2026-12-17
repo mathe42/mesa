@@ -6,7 +6,7 @@
 # the generat and runs the tests here.
 [workspace]
 resolver = "3"
-members = ["todo-cli"]
+members = ["todo-cli", "todo-web"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
