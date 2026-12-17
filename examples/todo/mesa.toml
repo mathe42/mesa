@@ -1,0 +1,11 @@
+[project]
+name    = "todo"
+sources = ["todo.mesa"]
+
+[server]
+socket   = "./run/todo.sock"
+data_dir = "./data"
+map_size = "1GiB"
+
+[sdk]
+rust = true

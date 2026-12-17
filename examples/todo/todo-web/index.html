@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa · TODO</title>
+<style>
+  :root {
+    --bg: #f5f3ee; --panel: #fbfaf7; --ink: #12161f; --muted: #5b6270; --line: #e2ded5;
+    --accent: #a9481a; --accent-ink: #fbf7f2; --danger: #b42318; --ok: #2f7d4f; --hi: #f0904a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12161f; --panel: #1c2230; --ink: #f5f3ee; --muted: #9aa3b2; --line: #2c3445;
+            --accent: #f0904a; --accent-ink: #12161f; --danger: #f97066; --ok: #6fcf97; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+  header h1 span { color: var(--accent); }
+  .status { margin-left: auto; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--ok); } .dot.demo { background: var(--hi); }
+  .banner { background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 20px; font-size: 13px; color: var(--muted); }
+  main { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 53px); }
+  aside { border-right: 1px solid var(--line); padding: 16px; }
+  aside h2, section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; }
+  .lists { list-style: none; margin: 0 0 14px; padding: 0; }
+  .lists li button { width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 8px 10px; border-radius: 8px; font: inherit; cursor: pointer; }
+  .lists li button:hover { background: var(--panel); }
+  .lists li button.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  form.row { display: flex; gap: 6px; }
+  input, select, button.btn { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  input[type=text] { flex: 1; min-width: 0; }
+  button.btn { cursor: pointer; white-space: nowrap; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.ghost { background: none; border-color: transparent; color: var(--muted); }
+  button.ghost:hover { color: var(--danger); }
+  section { padding: 20px 28px; max-width: 860px; }
+  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .head h3 { font-size: 22px; margin: 0; flex: 1; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 14px; }
+  .tabs button { border: 1px solid var(--line); background: none; color: var(--muted); padding: 6px 12px; border-radius: 999px; font: inherit; cursor: pointer; }
+  .tabs button.active { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+  form.add { display: grid; grid-template-columns: 1fr 120px 150px auto; gap: 6px; margin-bottom: 16px; }
+  .todos { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .todos li { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  .todos input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .todos .title { flex: 1; cursor: text; }
+  .todos li.done .title { color: var(--muted); text-decoration: line-through; }
+  .todos .title input { width: 100%; }
+  .meta { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .meta.overdue { color: var(--danger); font-weight: 600; }
+  .prio { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .prio.high { border-color: var(--accent); color: var(--accent); }
+  .empty, .note { color: var(--muted); padding: 18px 4px; }
+  .note { font-size: 13px; padding: 10px 4px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } form.add { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>Mesa</span> · TODO</h1>
+  <div class="status"><i class="dot" id="dot"></i><span id="mode">verbinde …</span></div>
+</header>
+<div class="banner" id="banner" hidden>Die API unter <code>/api</code> ist nicht erreichbar. Demo-Modus mit Beispieldaten im Browser, nichts wird gespeichert.</div>
+<main>
+  <aside>
+    <h2>Listen</h2>
+    <ul class="lists" id="lists"></ul>
+    <form class="row" id="newList">
+      <input type="text" id="newListTitle" placeholder="Neue Liste" maxlength="80" aria-label="Name der neuen Liste">
+      <button class="btn primary" type="submit">+</button>
+    </form>
+  </aside>
+  <section id="content">
+    <p class="empty">Lege links eine Liste an oder wähle eine aus.</p>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+// ---------- Fehler ----------
+class ApiError extends Error {
+  constructor(status, code, message) { super(message || code); this.status = status; this.code = code; }
+}
+const MESSAGES = {
+  EmptyTitle: "Der Titel darf nicht leer sein.",
+  NotFound: "Nicht gefunden – vielleicht schon gelöscht.",
+  ListNotFound: "Die Liste gibt es nicht mehr.",
+  NotEmpty: "Die Liste ist nicht leer. Lösche zuerst alle Aufgaben.",
+  Conflict: "Eine Liste mit diesem Namen gibt es schon.",
+  ReferenceMissing: "Ein Verweis zeigt ins Leere.",
+  ReferenceInUse: "Darauf wird noch verwiesen.",
+  RequestIdReused: "Vorgangs-ID wurde für etwas anderes benutzt.",
+};
+function messageFor(e) {
+  if (e instanceof ApiError) return MESSAGES[e.code] || `Fehler ${e.status}: ${e.code}`;
+  return "Server nicht erreichbar.";
+}
+
+function newRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+
+// ---------- echte API ----------
+// Schreibende Aufrufe tragen eine Vorgangs-ID. Bei einem Netzwerkfehler wird genau einmal
+// mit derselben ID wiederholt – der Server liefert dann die gespeicherte Antwort.
+async function http(method, path, body) {
+  const headers = { "Accept": "application/json" };
+  if (method !== "GET") headers["Idempotency-Key"] = newRequestId();
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : null;
+      if (!res.ok) throw new ApiError(res.status, (data && data.error) || "Error", data && data.message);
+      return data;
+    } catch (e) {
+      if (e instanceof ApiError || attempt >= 1) throw e;
+    }
+  }
+}
+const realApi = {
+  lists: () => http("GET", "/api/lists"),
+  createList: (title) => http("POST", "/api/lists", { title }),
+  deleteList: (id) => http("DELETE", `/api/lists/${id}`),
+  todos: (listId, filter) => http("GET", `/api/lists/${listId}/todos?filter=${filter}`),
+  addTodo: (listId, t) => http("POST", `/api/lists/${listId}/todos`, t),
+  setDone: (id, done) => http("PATCH", `/api/todos/${id}`, { done }),
+  rename: (id, title) => http("PATCH", `/api/todos/${id}`, { title }),
+  deleteTodo: (id) => http("DELETE", `/api/todos/${id}`),
+};
+
+// ---------- Demo im Browser (gleiche Regeln wie todo.mesa) ----------
+function makeDemoApi() {
+  let counter = 0n, lastTs = 0;
+  const id = () => String(BigInt.asUintN(64, (++counter) * 0x9E3779B97F4A7C15n)); // undurchsichtig wie auto
+  const now = () => { lastTs = Math.max(Date.now(), lastTs + 1); return new Date(lastTs).toISOString(); };
+  const lists = new Map(), todos = new Map();
+  const fail = (status, code) => { throw new ApiError(status, code); };
+  const rows = (arr, limit) => ({ rows: arr.slice(0, limit), truncated: arr.length > limit });
+  const todoRow = t => ({ id: t.id, title: t.title, done: t.done, priority: t.priority, due: t.due, created: t.created });
+  const api = {
+    async lists() {
+      const all = [...lists.values()].sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
+      return rows(all.map(l => ({ id: l.id, title: l.title })), 100);
+    },
+    async createList(title) {
+      if (title === "") fail(422, "EmptyTitle");
+      if ([...lists.values()].some(l => l.title === title)) fail(409, "Conflict");
+      const l = { id: id(), title, created: now() }; lists.set(l.id, l); return { id: l.id };
+    },
+    async deleteList(listId) {
+      if (!lists.has(listId)) fail(404, "NotFound");
+      if ([...todos.values()].some(t => t.list_id === listId)) fail(409, "NotEmpty");
+      lists.delete(listId); return null;
+    },
+    async todos(listId, filter) {
+      const done = filter === "done";
+      let arr = [...todos.values()].filter(t => t.list_id === listId && t.done === done)
+                                   .sort((a, b) => a.created < b.created ? -1 : 1);
+      if (filter === "urgent") arr = arr.filter(t => t.priority === "high");
+      return rows(arr.map(todoRow), filter === "open" ? 500 : 100);
+    },
+    async addTodo(listId, t) {
+      if (!t.title) fail(422, "EmptyTitle");
+      if (!lists.has(listId)) fail(404, "ListNotFound");
+      const row = { id: id(), list_id: listId, title: t.title, done: false, priority: t.priority, due: t.due || null, created: now() };
+      todos.set(row.id, row); return { id: row.id };
+    },
+    async setDone(todoId, done) { const t = todos.get(todoId) || fail(404, "NotFound"); t.done = done; return null; },
+    async rename(todoId, title) {
+      if (title === "") fail(422, "EmptyTitle");
+      const t = todos.get(todoId) || fail(404, "NotFound"); t.title = title; return null;
+    },
+    async deleteTodo(todoId) { if (!todos.delete(todoId)) fail(404, "NotFound"); return null; },
+  };
+  // Beispieldaten
+  (async () => {
+    const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10) + "T00:00:00Z";
+    const mesa = (await api.createList("Mesa")).id;
+    const shop = (await api.createList("Einkauf")).id;
+    await api.addTodo(mesa, { title: "S1: Grammatik prüfen", priority: "high", due: day(1) });
+    await api.addTodo(mesa, { title: "S1: Fehlermeldungen in tests/fail lesen", priority: "normal", due: null });
+    await api.addTodo(mesa, { title: "spec/keys.md gegenlesen", priority: "high", due: day(-1) });
+    const d = (await api.addTodo(mesa, { title: "Starterpaket entpacken", priority: "low", due: null })).id;
+    await api.setDone(d, true);
+    await api.addTodo(shop, { title: "Hafermilch", priority: "normal", due: null });
+    await api.addTodo(shop, { title: "Kaffee", priority: "high", due: day(0) });
+  })();
+  return api;
+}
+
+// ---------- Oberfläche ----------
+let api = realApi;
+const state = { lists: [], current: null, filter: "open" };
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined) n.append(c);
+  return n;
+};
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+async function act(fn) { try { await fn(); } catch (e) { toast(messageFor(e)); } }
+
+async function loadLists() {
+  const res = await api.lists();
+  state.lists = res.rows;
+  if (state.current && !state.lists.some(l => l.id === state.current)) state.current = null;
+  if (!state.current && state.lists.length) state.current = state.lists[0].id;
+  renderLists();
+  await loadTodos();
+}
+function renderLists() {
+  $("#lists").replaceChildren(...state.lists.map(l =>
+    el("li", {}, el("button", { class: l.id === state.current ? "active" : "", onclick: () => { state.current = l.id; renderLists(); act(loadTodos); } }, l.title))));
+}
+
+async function loadTodos() {
+  const box = $("#content");
+  const list = state.lists.find(l => l.id === state.current);
+  if (!list) { box.replaceChildren(el("p", { class: "empty" }, "Lege links eine Liste an oder wähle eine aus.")); return; }
+  const res = await api.todos(list.id, state.filter);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const tabs = [["open", "Offen"], ["urgent", "Dringend"], ["done", "Erledigt"]].map(([f, label]) =>
+    el("button", { class: state.filter === f ? "active" : "", onclick: () => { state.filter = f; act(loadTodos); } }, label));
+
+  const addForm = el("form", { class: "add", onsubmit: e => {
+      e.preventDefault();
+      const f = e.target;
+      const due = f.due.value ? `${f.due.value}T00:00:00Z` : null;
+      act(async () => { await api.addTodo(list.id, { title: f.title.value.trim(), priority: f.priority.value, due }); f.title.value = ""; await loadTodos(); });
+    } },
+    el("input", { type: "text", name: "title", placeholder: "Neue Aufgabe", maxlength: "200", "aria-label": "Titel" }),
+    el("select", { name: "priority", "aria-label": "Priorität" },
+      el("option", { value: "low" }, "niedrig"), el("option", { value: "normal", selected: true }, "normal"), el("option", { value: "high" }, "hoch")),
+    el("input", { type: "date", name: "due", "aria-label": "Fällig am" }),
+    el("button", { class: "btn primary", type: "submit" }, "Hinzufügen"));
+
+  const items = res.rows.map(t => {
+    const dueDay = t.due ? t.due.slice(0, 10) : null;
+    const overdue = dueDay && !t.done && dueDay < today;
+    const title = el("span", { class: "title", title: "Doppelklick zum Umbenennen", ondblclick: () => startRename(title, t) }, t.title);
+    return el("li", { class: t.done ? "done" : "" },
+      el("input", { type: "checkbox", checked: t.done, "aria-label": "erledigt", onchange: e => act(async () => { await api.setDone(t.id, e.target.checked); await loadTodos(); }) }),
+      title,
+      t.priority !== "normal" ? el("span", { class: `prio ${t.priority}` }, t.priority === "high" ? "hoch" : "niedrig") : null,
+      dueDay ? el("span", { class: `meta${overdue ? " overdue" : ""}` }, (overdue ? "überfällig · " : "fällig ") + new Date(dueDay).toLocaleDateString("de-DE")) : null,
+      el("button", { class: "btn ghost", title: "Löschen", "aria-label": "Aufgabe löschen", onclick: () => act(async () => { await api.deleteTodo(t.id); await loadTodos(); }) }, "✕"));
+  });
+
+  box.replaceChildren(...[
+    el("div", { class: "head" },
+      el("h3", {}, list.title),
+      el("button", { class: "btn ghost", onclick: () => act(async () => { await api.deleteList(list.id); state.current = null; await loadLists(); }) }, "Liste löschen")),
+    el("div", { class: "tabs" }, tabs),
+    state.filter === "done" ? null : addForm,
+    items.length ? el("ul", { class: "todos" }, items) : el("p", { class: "empty" }, state.filter === "done" ? "Noch nichts erledigt." : "Keine offenen Aufgaben."),
+    res.truncated ? el("p", { class: "note" }, "Es gibt weitere Einträge, die hier nicht angezeigt werden (Grenze der Abfrage erreicht).") : null,
+  ].filter(Boolean));
+}
+
+function startRename(span, t) {
+  const input = el("input", { type: "text", value: t.title, maxlength: "200" });
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    const title = input.value.trim();
+    if (save && title !== t.title) act(async () => { await api.rename(t.id, title); await loadTodos(); });
+    else loadTodos();
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => finish(true));
+  span.replaceChildren(input); input.focus(); input.select();
+}
+
+$("#newList").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = $("#newListTitle");
+  act(async () => { const r = await api.createList(input.value.trim()); input.value = ""; state.current = r.id; await loadLists(); });
+});
+
+(async function start() {
+  try {
+    await realApi.lists();
+    $("#dot").classList.add("live"); $("#mode").textContent = "verbunden mit todo-web";
+  } catch (e) {
+    if (e instanceof ApiError) { $("#dot").classList.add("live"); $("#mode").textContent = "verbunden mit todo-web"; }
+    else {
+      api = makeDemoApi();
+      $("#dot").classList.add("demo"); $("#mode").textContent = "Demo-Modus"; $("#banner").hidden = false;
+      await new Promise(r => setTimeout(r, 0));
+    }
+  }
+  await act(loadLists);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+// todo.mesa – TODO-App für das Mesa-MVP (Konzept 0.2, Abschnitt 4.1)
+
+enum Priority { low, normal, high }
+
+table lists {
+  id:      u64          key
+  title:   str[..80]
+  created: timestamp
+  index by_title(title) unique
+}
+
+table todos {
+  id:       u64          key
+  list_id:  Id<lists>    ref lists.id
+  title:    str[..200]
+  done:     bool
+  priority: Priority
+  due:      timestamp?
+  created:  timestamp
+  index by_list(list_id, done, created)
+}
+
+record ListRow {
+  id:    Id<lists>
+  title: str[..80]
+}
+
+record TodoRow {
+  id:       Id<todos>
+  title:    str[..200]
+  done:     bool
+  priority: Priority
+  due:      timestamp?
+  created:  timestamp
+}
+
+query all_lists() -> Seq<ListRow> {
+  lists.by_title()
+    |> map { id, title }
+    |> limit 100
+}
+
+query open_todos(list: Id<lists>) -> Seq<TodoRow> {
+  todos.by_list(list_id = list, done = false)
+    |> map { id, title, done, priority, due, created }
+    |> limit 500
+}
+
+query done_todos(list: Id<lists>) -> Seq<TodoRow> {
+  todos.by_list(list_id = list, done = true)
+    |> map { id, title, done, priority, due, created }
+    |> limit 100
+}
+
+query urgent_todos(list: Id<lists>) -> Seq<TodoRow> {
+  todos.by_list(list_id = list, done = false)
+    |> filter priority == "high"
+    |> map { id, title, done, priority, due, created }
+    |> limit 100
+}
+
+query get_todo(todo: Id<todos>) -> Option<TodoRow> {
+  todos.get(todo)
+    |> map { id, title, done, priority, due, created }
+}
+
+txn create_list(title: str[..80]) -> Id<lists> {
+  if title == "" { abort EmptyTitle }
+  let id = lists.insert { id: auto, title, created: now() }
+  return id
+}
+
+txn add_todo(list: Id<lists>, title: str[..200], priority: Priority,
+             due: timestamp?) -> Id<todos> {
+  if title == "" { abort EmptyTitle }
+  let _ = lists.get(list) else abort ListNotFound
+  let id = todos.insert { id: auto, list_id: list, title, done: false,
+                          priority, due, created: now() }
+  return id
+}
+
+txn set_done(todo: Id<todos>, done: bool) {
+  let _ = todos.get(todo) else abort NotFound
+  todos.update(todo) { done }
+}
+
+txn rename_todo(todo: Id<todos>, title: str[..200]) {
+  if title == "" { abort EmptyTitle }
+  let _ = todos.get(todo) else abort NotFound
+  todos.update(todo) { title }
+}
+
+txn delete_todo(todo: Id<todos>) {
+  let _ = todos.get(todo) else abort NotFound
+  todos.delete(todo)
+}
+
+txn delete_list(list: Id<lists>) {
+  let _ = lists.get(list) else abort NotFound
+  if exists(todos.by_list(list_id = list)) { abort NotEmpty }
+  lists.delete(list)
+}
