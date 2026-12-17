@@ -24,9 +24,9 @@ mod store;
 pub use env::open_env;
 pub use error::{RtError, TxnError};
 pub use store::{
-    FORMAT_VERSION, IdKeys, Index, IndexSpec, Rows, ScanIndex, Store, StoreSpec, Table, TableSpec,
-    UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan, table_rows,
-    unique_entries,
+    FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, Rows, ScanIndex, Store, StoreSpec, Table,
+    TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan,
+    table_rows, unique_entries,
 };
 
 /// The read transaction handed to read building blocks.

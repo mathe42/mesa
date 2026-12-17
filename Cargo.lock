@@ -550,6 +550,7 @@ dependencies = [
  "mesa-clock",
  "mesa-codec",
  "mesa-ir",
+ "mesa-proto",
  "mesa-ref",
  "mesa-syntax",
  "proptest",

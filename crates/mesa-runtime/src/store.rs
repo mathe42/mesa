@@ -10,6 +10,7 @@ use mesa_clock::{Clock, next_time};
 use mesa_codec::ids::IdPermutation;
 use mesa_codec::key::{KeyBuf, i64_bytes, u64_bytes};
 use mesa_codec::row::{decode_row, encode_row};
+use mesa_proto::frame::{ErrorCode, RequestId, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -146,6 +147,7 @@ impl<T> OnCommit for Plain<T> {
 pub struct Store<C> {
     env: Env,
     catalog: Db,
+    requests: Db,
     dbs: HashMap<String, Db>,
     ids: HashMap<&'static str, IdPermutation>,
     clock: C,
@@ -185,6 +187,7 @@ impl<C: Clock> Store<C> {
         };
         let dbs: HashMap<String, Db> = names.into_iter().zip(dbs).collect();
         let catalog = dbs[CATALOG];
+        let requests = dbs[REQUESTS];
 
         let rtxn = env.read_txn()?;
         let mut ids = HashMap::new();
@@ -216,6 +219,7 @@ impl<C: Clock> Store<C> {
         Ok(Store {
             env,
             catalog,
+            requests,
             dbs,
             ids,
             clock,
@@ -285,6 +289,89 @@ impl<C: Clock> Store<C> {
         }
     }
 
+    /// Runs a transaction under a request ID (`spec/protocol.md`, section
+    /// 5; `spec/storage.md`, section 6), in one write transaction:
+    ///
+    /// 1. If `_requests` holds the request ID with the same method and
+    ///    fingerprint, the stored response comes back; with another method
+    ///    or fingerprint, `RequestIdReused`. Neither reads the clock nor
+    ///    writes anything.
+    /// 2. Otherwise the clock is read once and `body` runs in a nested
+    ///    transaction. [`Outcome::Done`] commits it, [`Outcome::Aborted`]
+    ///    discards it: rows, indexes and counters stay as they were.
+    /// 3. The response (`Ok` or `Abort`) is stored under the request ID,
+    ///    after `Done` also the new last time, and everything is committed
+    ///    synchronously.
+    ///
+    /// A runtime error discards everything, the entry included.
+    pub fn execute(
+        &mut self,
+        request_id: &RequestId,
+        method: u32,
+        fingerprint: &[u8; 32],
+        body: impl FnOnce(&mut Write<'_>) -> Result<Outcome, RtError>,
+    ) -> Result<Response, RtError> {
+        let mut parent = self.env.write_txn()?;
+        if let Some(stored) = self.requests.get(&parent, request_id.as_bytes())? {
+            let entry = RequestEntry::decode(stored)?;
+            let response = if entry.method == method && entry.fingerprint == *fingerprint {
+                entry.response
+            } else {
+                Response::error(
+                    ErrorCode::RequestIdReused,
+                    format!(
+                        "die Vorgangs-ID {request_id} wurde schon mit einer anderen Methode \
+                         oder anderen Parametern benutzt"
+                    ),
+                )
+            };
+            parent.abort();
+            return Ok(response);
+        }
+
+        let last = read_last_time(&parent, self.catalog)?;
+        let now = next_time(self.clock.now(), last);
+        // The body runs in a nested transaction that ends within this
+        // block; only then can the parent take the entry.
+        let outcome = {
+            let nested = self.env.nested_write_txn(&mut parent)?;
+            let mut w = Write {
+                txn: nested,
+                catalog: self.catalog,
+                now,
+            };
+            let outcome = body(&mut w);
+            let Write { txn: nested, .. } = w;
+            match outcome {
+                Ok(Outcome::Done(..)) => nested.commit()?,
+                Ok(Outcome::Aborted(_)) | Err(_) => nested.abort(),
+            }
+            outcome
+        };
+        let response = match outcome {
+            Ok(Outcome::Done(payload, flags)) => {
+                self.catalog
+                    .put(&mut parent, KEY_LAST_TIME, &i64_bytes(now))?;
+                Response::ok(payload, flags)
+            }
+            Ok(Outcome::Aborted(code)) => Response::abort(code),
+            Err(e) => {
+                parent.abort();
+                return Err(e);
+            }
+        };
+        let entry = RequestEntry {
+            method,
+            fingerprint: *fingerprint,
+            time: now,
+            response,
+        };
+        self.requests
+            .put(&mut parent, request_id.as_bytes(), &entry.encode())?;
+        parent.commit()?;
+        Ok(entry.response)
+    }
+
     /// The time of the last committed transaction.
     pub fn last_time(&self) -> Result<Option<i64>, RtError> {
         let rtxn = self.env.read_txn()?;
@@ -295,6 +382,52 @@ impl<C: Clock> Store<C> {
     pub fn counter(&self, table: &str) -> Result<u64, RtError> {
         let rtxn = self.env.read_txn()?;
         read_counter(&rtxn, self.catalog, table)
+    }
+}
+
+/// How a transaction body under [`Store::execute`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It ran to the end: the encoded result and the response flags.
+    Done(Vec<u8>, u16),
+    /// It aborted with this code (`spec/protocol.md`, section 3.2).
+    Aborted(u32),
+}
+
+/// An entry of `_requests` (`spec/storage.md`, section 6).
+struct RequestEntry {
+    method: u32,
+    fingerprint: [u8; 32],
+    time: i64,
+    response: Response,
+}
+
+/// The format byte of an entry in `_requests`.
+const REQUEST_FORMAT: u8 = 0x01;
+
+impl RequestEntry {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = vec![REQUEST_FORMAT];
+        out.extend_from_slice(&self.method.to_be_bytes());
+        out.extend_from_slice(&self.fingerprint);
+        out.extend_from_slice(&i64_bytes(self.time));
+        out.extend_from_slice(&self.response.to_stored());
+        out
+    }
+
+    fn decode(b: &[u8]) -> Result<RequestEntry, RtError> {
+        let bad = || RtError::Corrupt("ein Eintrag in `_requests` ist ungültig".into());
+        if b.len() < 45 || b[0] != REQUEST_FORMAT {
+            return Err(bad());
+        }
+        let mut r = mesa_codec::key::KeyReader::new(&b[37..45]);
+        let time = r.i64().map_err(|_| bad())?;
+        Ok(RequestEntry {
+            method: u32::from_be_bytes(b[1..5].try_into().expect("4 bytes")),
+            fingerprint: b[5..37].try_into().expect("32 bytes"),
+            time,
+            response: Response::from_stored(&b[45..]).ok_or_else(bad)?,
+        })
     }
 }
 
