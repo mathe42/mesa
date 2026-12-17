@@ -1,0 +1,433 @@
+{
+  "api_version": 1,
+  "protocol_version": 1,
+  "project": "todo",
+  "schema_digest": "b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82",
+  "tables": [
+    "lists",
+    "todos"
+  ],
+  "enums": [
+    {
+      "name": "Priority",
+      "variants": [
+        "low",
+        "normal",
+        "high"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "name": "ListRow",
+      "fields": [
+        {
+          "name": "id",
+          "ty": {
+            "Id": "lists"
+          }
+        },
+        {
+          "name": "title",
+          "ty": {
+            "Str": 80
+          }
+        }
+      ]
+    },
+    {
+      "name": "TodoRow",
+      "fields": [
+        {
+          "name": "id",
+          "ty": {
+            "Id": "todos"
+          }
+        },
+        {
+          "name": "title",
+          "ty": {
+            "Str": 200
+          }
+        },
+        {
+          "name": "done",
+          "ty": "Bool"
+        },
+        {
+          "name": "priority",
+          "ty": {
+            "Enum": "Priority"
+          }
+        },
+        {
+          "name": "due",
+          "ty": {
+            "Opt": "Timestamp"
+          }
+        },
+        {
+          "name": "created",
+          "ty": "Timestamp"
+        }
+      ]
+    }
+  ],
+  "methods": [
+    {
+      "name": "all_lists",
+      "kind": "Query",
+      "id": 2335999255,
+      "signature": "query all_lists()->Seq<ListRow{id:Id<lists>,title:str[..80]}>",
+      "params": [],
+      "returns": {
+        "Seq": "ListRow"
+      },
+      "aborts": []
+    },
+    {
+      "name": "open_todos",
+      "kind": "Query",
+      "id": 1801902887,
+      "signature": "query open_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>",
+      "params": [
+        {
+          "name": "list",
+          "ty": {
+            "Id": "lists"
+          }
+        }
+      ],
+      "returns": {
+        "Seq": "TodoRow"
+      },
+      "aborts": []
+    },
+    {
+      "name": "done_todos",
+      "kind": "Query",
+      "id": 3444633641,
+      "signature": "query done_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>",
+      "params": [
+        {
+          "name": "list",
+          "ty": {
+            "Id": "lists"
+          }
+        }
+      ],
+      "returns": {
+        "Seq": "TodoRow"
+      },
+      "aborts": []
+    },
+    {
+      "name": "urgent_todos",
+      "kind": "Query",
+      "id": 3292782392,
+      "signature": "query urgent_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>",
+      "params": [
+        {
+          "name": "list",
+          "ty": {
+            "Id": "lists"
+          }
+        }
+      ],
+      "returns": {
+        "Seq": "TodoRow"
+      },
+      "aborts": []
+    },
+    {
+      "name": "get_todo",
+      "kind": "Query",
+      "id": 1530173453,
+      "signature": "query get_todo(Id<todos>)->Option<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>",
+      "params": [
+        {
+          "name": "todo",
+          "ty": {
+            "Id": "todos"
+          }
+        }
+      ],
+      "returns": {
+        "Option": "TodoRow"
+      },
+      "aborts": []
+    },
+    {
+      "name": "create_list",
+      "kind": "Txn",
+      "id": 4048693965,
+      "signature": "txn create_list(str[..80])->Id<lists>",
+      "params": [
+        {
+          "name": "title",
+          "ty": {
+            "Str": 80
+          }
+        }
+      ],
+      "returns": {
+        "Value": {
+          "Id": "lists"
+        }
+      },
+      "aborts": [
+        {
+          "name": "EmptyTitle",
+          "code": 2494583898
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    },
+    {
+      "name": "add_todo",
+      "kind": "Txn",
+      "id": 3230944126,
+      "signature": "txn add_todo(Id<lists>,str[..200],Priority,timestamp?)->Id<todos>",
+      "params": [
+        {
+          "name": "list",
+          "ty": {
+            "Id": "lists"
+          }
+        },
+        {
+          "name": "title",
+          "ty": {
+            "Str": 200
+          }
+        },
+        {
+          "name": "priority",
+          "ty": {
+            "Enum": "Priority"
+          }
+        },
+        {
+          "name": "due",
+          "ty": {
+            "Opt": "Timestamp"
+          }
+        }
+      ],
+      "returns": {
+        "Value": {
+          "Id": "todos"
+        }
+      },
+      "aborts": [
+        {
+          "name": "EmptyTitle",
+          "code": 2494583898
+        },
+        {
+          "name": "ListNotFound",
+          "code": 3148899419
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    },
+    {
+      "name": "set_done",
+      "kind": "Txn",
+      "id": 371411528,
+      "signature": "txn set_done(Id<todos>,bool)->()",
+      "params": [
+        {
+          "name": "todo",
+          "ty": {
+            "Id": "todos"
+          }
+        },
+        {
+          "name": "done",
+          "ty": "Bool"
+        }
+      ],
+      "returns": "Unit",
+      "aborts": [
+        {
+          "name": "NotFound",
+          "code": 2731771805
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    },
+    {
+      "name": "rename_todo",
+      "kind": "Txn",
+      "id": 2533987888,
+      "signature": "txn rename_todo(Id<todos>,str[..200])->()",
+      "params": [
+        {
+          "name": "todo",
+          "ty": {
+            "Id": "todos"
+          }
+        },
+        {
+          "name": "title",
+          "ty": {
+            "Str": 200
+          }
+        }
+      ],
+      "returns": "Unit",
+      "aborts": [
+        {
+          "name": "EmptyTitle",
+          "code": 2494583898
+        },
+        {
+          "name": "NotFound",
+          "code": 2731771805
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    },
+    {
+      "name": "delete_todo",
+      "kind": "Txn",
+      "id": 2609659949,
+      "signature": "txn delete_todo(Id<todos>)->()",
+      "params": [
+        {
+          "name": "todo",
+          "ty": {
+            "Id": "todos"
+          }
+        }
+      ],
+      "returns": "Unit",
+      "aborts": [
+        {
+          "name": "NotFound",
+          "code": 2731771805
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    },
+    {
+      "name": "delete_list",
+      "kind": "Txn",
+      "id": 4158476267,
+      "signature": "txn delete_list(Id<lists>)->()",
+      "params": [
+        {
+          "name": "list",
+          "ty": {
+            "Id": "lists"
+          }
+        }
+      ],
+      "returns": "Unit",
+      "aborts": [
+        {
+          "name": "NotFound",
+          "code": 2731771805
+        },
+        {
+          "name": "NotEmpty",
+          "code": 3106305556
+        },
+        {
+          "name": "Conflict",
+          "code": 1
+        },
+        {
+          "name": "ReferenceMissing",
+          "code": 2
+        },
+        {
+          "name": "ReferenceInUse",
+          "code": 3
+        }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "name": "UnknownMethod",
+      "code": 1
+    },
+    {
+      "name": "BadPayload",
+      "code": 2
+    },
+    {
+      "name": "LimitExceeded",
+      "code": 3
+    },
+    {
+      "name": "RequestIdReused",
+      "code": 4
+    },
+    {
+      "name": "Internal",
+      "code": 5
+    },
+    {
+      "name": "BadHeader",
+      "code": 6
+    }
+  ]
+}

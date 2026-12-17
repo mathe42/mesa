@@ -1,4 +1,7 @@
-//! The `mesa` command line tool: `mesa check` and `mesa explain`.
+//! The `mesa` command line tool: `mesa check`, `mesa explain` and
+//! `mesa build`.
+
+mod build;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -12,7 +15,7 @@ use mesa_ir::{lir, pir};
 use mesa_syntax::Diagnostic;
 use serde::Deserialize;
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Aufruf: mesa <Befehl> [Argumente]
 
 Befehle:
@@ -20,6 +23,9 @@ Befehle:
   explain <op> [<pfad>] [--json]  zeigt L-IR und P-IR einer Abfrage oder Transaktion
                                   (mit --json nur die L-IR); <pfad> ist standardmäßig
                                   das aktuelle Verzeichnis
+  build [<pfad>] [--release]      erzeugt Server, Client und api.json unter
+                                  target/mesa/<name>/ (im aktuellen Verzeichnis)
+                                  und übersetzt sie
 
 Optionen:
   -h, --help                      zeigt diese Hilfe
@@ -35,6 +41,7 @@ fn main() -> ExitCode {
     {
         ["check", path] => check(Path::new(path)),
         ["explain", rest @ ..] => explain(rest),
+        ["build", rest @ ..] => build::build(rest),
         ["-h" | "--help"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -62,8 +69,8 @@ struct ProjectSection {
 }
 
 /// A project to check: its name and its source files.
-struct Project {
-    name: String,
+pub(crate) struct Project {
+    pub(crate) name: String,
     sources: Vec<SourceFile>,
 }
 
@@ -128,7 +135,7 @@ fn load_project(path: &Path) -> Result<Project, String> {
 
 /// Parses, checks and lowers a project. On failure the diagnostics are
 /// printed and the exit code is returned.
-fn compile(path: &Path) -> Result<(Project, lir::Module), ExitCode> {
+pub(crate) fn compile(path: &Path) -> Result<(Project, lir::Module), ExitCode> {
     let project = match load_project(path) {
         Ok(p) => p,
         Err(msg) => {
