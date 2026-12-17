@@ -479,6 +479,7 @@ name = "mesa-check"
 version = "0.1.0"
 dependencies = [
  "mesa-ir",
+ "mesa-proto",
  "mesa-syntax",
 ]
 
@@ -515,6 +516,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "mesa-proto"
+version = "0.1.0"
+dependencies = [
  "sha2",
 ]
 

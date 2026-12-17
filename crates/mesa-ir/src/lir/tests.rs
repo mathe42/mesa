@@ -192,3 +192,33 @@ Txn drop(item: Id<items>)  // L-IR v1, t.mesa:20:1
 "
     );
 }
+
+/// The canonical signatures of the TODO app. They are the input of the
+/// method IDs and must never change for an unchanged operation
+/// (`spec/protocol.md`, section 3.1).
+#[test]
+fn todo_signatures() {
+    let text = include_str!("../../../../tests/lir/todo.lir.json");
+    let module = Module::from_json(text).expect("golden L-IR loads");
+    let todo_row = "TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,\
+                    due:timestamp?,created:timestamp}";
+    let expected = [
+        "query all_lists()->Seq<ListRow{id:Id<lists>,title:str[..80]}>".to_string(),
+        format!("query open_todos(Id<lists>)->Seq<{todo_row}>"),
+        format!("query done_todos(Id<lists>)->Seq<{todo_row}>"),
+        format!("query urgent_todos(Id<lists>)->Seq<{todo_row}>"),
+        format!("query get_todo(Id<todos>)->Option<{todo_row}>"),
+        "txn create_list(str[..80])->Id<lists>".to_string(),
+        "txn add_todo(Id<lists>,str[..200],Priority,timestamp?)->Id<todos>".to_string(),
+        "txn set_done(Id<todos>,bool)->()".to_string(),
+        "txn rename_todo(Id<todos>,str[..200])->()".to_string(),
+        "txn delete_todo(Id<todos>)->()".to_string(),
+        "txn delete_list(Id<lists>)->()".to_string(),
+    ];
+    let got: Vec<String> = module
+        .ops
+        .iter()
+        .map(|op| signature(&module.schema, op))
+        .collect();
+    assert_eq!(got, expected);
+}

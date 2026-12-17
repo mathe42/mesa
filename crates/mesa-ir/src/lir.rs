@@ -37,6 +37,58 @@ impl Module {
     }
 }
 
+/// The canonical signature of an operation, the input of its method ID
+/// (`spec/protocol.md`, section 3.1):
+///
+/// ```text
+/// txn add_todo(Id<lists>,str[..200],Priority,timestamp?)->Id<todos>
+/// query get_todo(Id<todos>)->Option<TodoRow{id:Id<todos>,title:str[..200],…}>
+/// ```
+///
+/// Parameter types in order without names; a record is written out with
+/// its field names and types in order, because the wire encoding is by
+/// position. An enum stands by its name only, so a variant appended at the
+/// end does not change the ID; abort names are not part of it either
+/// (ADR 0014). A transaction without return type returns `()`.
+pub fn signature(schema: &Schema, op: &Op) -> String {
+    let params = |ps: &[Param]| {
+        ps.iter()
+            .map(|p| p.ty.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    match op {
+        Op::Query(q) => {
+            let kind = match q.returns.kind {
+                RetKind::Option => "Option",
+                RetKind::Seq => "Seq",
+            };
+            let record = schema
+                .record(&q.returns.record)
+                .unwrap_or_else(|| panic!("unbekannter Record `{}`", q.returns.record));
+            let fields = record
+                .fields
+                .iter()
+                .map(|f| format!("{}:{}", f.name, f.ty))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "query {}({})->{kind}<{}{{{fields}}}>",
+                q.name,
+                params(&q.params),
+                record.name
+            )
+        }
+        Op::Txn(t) => {
+            let ret = t
+                .returns
+                .as_ref()
+                .map_or_else(|| "()".to_string(), ToString::to_string);
+            format!("txn {}({})->{ret}", t.name, params(&t.params))
+        }
+    }
+}
+
 // ----- schema ----------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

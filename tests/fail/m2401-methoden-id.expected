@@ -1,0 +1,12 @@
+error[M2401]: `t23941` und `t31963` haben dieselbe Methoden-ID 0xc328a94e
+  --> m2401-methoden-id.mesa:9:5
+  |
+5 | txn t23941(x: bool) {
+  |     ------ erste Operation mit dieser Methoden-ID
+  .
+9 | txn t31963(x: bool) {
+  |     ^^^^^^ zweite Operation mit dieser Methoden-ID
+  |
+  = hinweis: eine umbenennen: die Methoden-ID ist ein Hash der Signatur, ein anderer Name ergibt eine andere ID
+
+mesa check: 1 Fehler in m2401-methoden-id

@@ -6,6 +6,7 @@
 
 mod lower;
 mod ops;
+mod protocol;
 mod schema;
 pub mod types;
 
@@ -63,7 +64,16 @@ pub fn check(files: Vec<ast::File>) -> Result<Program, Vec<Diagnostic>> {
     }
 
     if diags.is_empty() {
-        Ok(Program { schema, files })
+        let program = Program { schema, files };
+        // Method IDs and abort codes are hashes of the lowered signatures
+        // and names; they can only be computed for a correct program.
+        let module = lower::lower_without_sources(&program);
+        protocol::check(&program, &module, &mut diags);
+        if diags.is_empty() {
+            return Ok(program);
+        }
+        diags.sort_by_key(|d| (d.primary.span.file, d.primary.span.start));
+        Err(diags)
     } else {
         diags.sort_by_key(|d| (d.primary.span.file, d.primary.span.start));
         Err(diags)

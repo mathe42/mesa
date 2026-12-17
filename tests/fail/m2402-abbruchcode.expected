@@ -1,0 +1,11 @@
+error[M2402]: `E33363` und `E73762` haben in `pick` denselben Abbruchcode 0xa81cf90b
+  --> m2402-abbruchcode.mesa:7:24
+  |
+6 |   if x == true { abort E33363 }
+  |                        ------ erster Abbruch mit diesem Code
+7 |   if y == true { abort E73762 }
+  |                        ^^^^^^ zweiter Abbruch mit diesem Code
+  |
+  = hinweis: eine umbenennen: der Abbruchcode ist ein Hash des Namens, ein anderer Name ergibt einen anderen Code
+
+mesa check: 1 Fehler in m2402-abbruchcode

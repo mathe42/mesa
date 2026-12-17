@@ -1,0 +1,11 @@
+// ADR 0014: Methoden-IDs sind Hashes der Signatur und dürfen nicht kollidieren.
+// Die Namen sind so gesucht, dass die ersten 4 Bytes von SHA-256 gleich sind:
+// "txn t23941(bool)->()" und "txn t31963(bool)->()" ergeben beide 0xc328a94e.
+
+txn t23941(x: bool) {
+  if x == true { abort Nope }
+}
+
+txn t31963(x: bool) {
+  if x == true { abort Nope }
+}

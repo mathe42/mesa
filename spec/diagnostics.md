@@ -1,6 +1,6 @@
 # Diagnosen und Prüfregeln
 
-Stand: S3, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010, 0012 und 0013.
+Stand: S4, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010, 0012, 0013 und 0014.
 
 ## Codes sind stabil
 
@@ -18,6 +18,7 @@ Diagnosecodes gehören zu den Dingen, die schon jetzt richtig sein müssen (Konz
 | `M21xx` | Abfragen |
 | `M22xx` | Transaktionen |
 | `M23xx` | Schema |
+| `M24xx` | Protokoll (Methoden-IDs, Abbruchcodes) |
 
 ## Form einer Diagnose
 
@@ -85,6 +86,8 @@ Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verst
 | M2305 | `ref` zeigt nicht auf den Schlüssel, oder das Feld ist nicht `Id<Ziel>` | 3.2 | `m2305-ref-ziel` |
 | M2306 | Enum mit mehr als 255 Varianten | ADR 0012 | `m2306-enum-varianten` |
 | M2307 | Schlüssel eines Index kann länger als 511 Bytes werden | ADR 0013 | `m2307-schluessellaenge` |
+| M2401 | zwei Operationen haben dieselbe Methoden-ID | ADR 0014 | `m2401-methoden-id` |
+| M2402 | zwei Abbrüche einer Transaktion haben denselben Code | ADR 0014 | `m2402-abbruchcode` |
 
 ## Typregeln
 
@@ -116,6 +119,8 @@ Ein optionaler Wert passt nie in ein Pflichtziel (M2010). `Id<A>`, `Id<B>` und `
 **Enums** haben höchstens 255 Varianten. Im Schlüssel steht eine Variante als ein Byte `00` bis `FE`, das Byte `FF` ist reserviert (ADR 0012, `spec/keys.md`) (M2306).
 
 **Länge von Indexschlüsseln.** LMDB nimmt Schlüssel bis 511 Bytes. Die größte kodierte Länge eines Indexschlüssels ist die Summe seiner Felder nach `spec/keys.md`: `bool` und Enums 1 Byte, `i64`, `u64`, `timestamp` und `Id<T>` 8 Bytes, `str[..N]` bis zu 2N + 2 Bytes (jedes Nullbyte wird verdoppelt, dazu die Endmarke). Ein nicht eindeutiger Index hängt den Zeilenschlüssel mit 8 Bytes an, ein eindeutiger nicht (`spec/storage.md`). Überschreitet die Summe 511, meldet der Compiler M2307. Ein einzelnes `str` darf deshalb in einem eindeutigen Index höchstens `str[..254]` sein, in einem nicht eindeutigen höchstens `str[..250]`.
+
+**Methoden-IDs und Abbruchcodes** sind Hashes (`spec/protocol.md`, Abschnitt 3): die Methoden-ID über die kanonische Signatur der Operation, der Abbruchcode über den Namen. Zwei Operationen mit derselben Methoden-ID (M2401) oder zwei Abbrüche einer Transaktion mit demselben Code (M2402) brechen den Build ab. Es gibt keinen stillen Ausweg; eine der beiden muss umbenannt werden. Diese Prüfung läuft erst, wenn alle anderen Regeln erfüllt sind, weil die Signatur ein geprüftes Programm voraussetzt.
 
 **Abbruchnamen** dürfen nicht `Conflict`, `ReferenceMissing` oder `ReferenceInUse` heißen. Diese drei Fehler gibt es immer (M2001).
 

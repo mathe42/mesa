@@ -67,7 +67,7 @@ impl Diagnostic {
 /// The registry of all diagnostic codes.
 ///
 /// Ranges: `M1xxx` lexer and syntax, `M20xx` names and types, `M21xx`
-/// queries, `M22xx` transactions, `M23xx` schema.
+/// queries, `M22xx` transactions, `M23xx` schema, `M24xx` protocol.
 pub mod codes {
     use super::Code;
 
@@ -127,6 +127,10 @@ pub mod codes {
     pub const ENUM_TOO_LARGE: Code = Code(2306);
     pub const INDEX_KEY_TOO_LONG: Code = Code(2307);
 
+    // Protocol.
+    pub const METHOD_ID_COLLISION: Code = Code(2401);
+    pub const ABORT_CODE_COLLISION: Code = Code(2402);
+
     /// Every code with a short German title, in ascending order.
     pub const ALL: &[(Code, &str)] = &[
         (UNEXPECTED_CHAR, "unerwartetes Zeichen"),
@@ -184,6 +188,11 @@ pub mod codes {
         ),
         (ENUM_TOO_LARGE, "Enum mit mehr als 255 Varianten"),
         (INDEX_KEY_TOO_LONG, "Indexschlüssel kann zu lang werden"),
+        (
+            METHOD_ID_COLLISION,
+            "zwei Operationen haben dieselbe Methoden-ID",
+        ),
+        (ABORT_CODE_COLLISION, "zwei Abbrüche haben denselben Code"),
     ];
 }
 

@@ -51,6 +51,12 @@ pub fn lower(program: &Program, project: &str, sources: &[Source<'_>]) -> lir::M
     }
 }
 
+/// Lowers a checked program without its source texts, for the protocol
+/// rules: they need signatures, not origins. Every origin is empty.
+pub(crate) fn lower_without_sources(program: &Program) -> lir::Module {
+    lower(program, "", &[])
+}
+
 /// What a name in an operation stands for.
 enum Var {
     Param(Ty),
@@ -128,7 +134,14 @@ impl Lowerer<'_> {
     }
 
     fn origin(&self, span: Span) -> lir::Origin {
-        let src = &self.sources[span.file];
+        let Some(src) = self.sources.get(span.file) else {
+            // `lower_without_sources`: no texts, no origins.
+            return lir::Origin {
+                file: String::new(),
+                line: 0,
+                column: 0,
+            };
+        };
         let before = &src.text[..span.start as usize];
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
         let count = |n: usize| u32::try_from(n).expect("source files are limited to 4 GiB");

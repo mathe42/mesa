@@ -1,0 +1,8 @@
+// ADR 0014: Abbruchcodes sind Hashes der Namen und dürfen innerhalb einer
+// Transaktion nicht kollidieren. "abort E33363" und "abort E73762" ergeben
+// beide 0xa81cf90b (31 Bit aus SHA-256, Bit 31 gesetzt).
+
+txn pick(x: bool, y: bool) {
+  if x == true { abort E33363 }
+  if y == true { abort E73762 }
+}
