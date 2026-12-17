@@ -67,7 +67,9 @@ echo "== Umgebung"
        'CPU: ' + \$c.Name + ' (' + \$c.NumberOfCores + ' Kerne, ' + \$c.NumberOfLogicalProcessors + ' Threads)'; \
        'OS: ' + \$o.Caption + ' ' + \$o.Version; \
        'RAM: ' + [math]::Round(\$o.TotalVisibleMemorySize / 1MB, 1) + ' GiB'; \
-       'Energieschema: ' + (powercfg /getactivescheme)" | tr -d '\r'
+       'Energieschema: ' + (powercfg /getactivescheme); \
+       \$b = Get-CimInstance Win32_Battery; \
+       'Akku: ' + \$b.EstimatedChargeRemaining + ' %, BatteryStatus ' + \$b.BatteryStatus + ' (2 = am Netz)'" | tr -d '\r'
   else
     echo "CPU: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //') ($(nproc) logische CPUs)"
     echo "RAM: $(awk '/MemTotal/ {printf "%.1f GiB", $2 / 1048576}' /proc/meminfo)"

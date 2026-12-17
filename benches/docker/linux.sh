@@ -34,6 +34,16 @@ docker exec -e SIZE -e RUNS -e BENCH_ARGS -e LOAD_ARGS -e PGB_WARMUP -e PGB_SECS
   echo "Basis: postgres:19-trixie@$(docker buildx imagetools inspect postgres:19-trixie --format '{{.Manifest.Digest}}')"
   echo "Docker: $(docker version --format 'Server {{.Server.Version}}, Kernel {{.Server.KernelVersion}}')"
   docker info --format 'VM: {{.NCPU}} CPUs, {{.MemTotal}} Bytes RAM, {{.OperatingSystem}}'
+  # The host under the VM (Windows): power plan and mains power.
+  if command -v powershell.exe > /dev/null; then
+    powershell.exe -NoProfile -Command \
+      "\$c = Get-CimInstance Win32_Processor; \$o = Get-CimInstance Win32_OperatingSystem; \
+       'Host-CPU: ' + \$c.Name + ' (' + \$c.NumberOfCores + ' Kerne, ' + \$c.NumberOfLogicalProcessors + ' Threads)'; \
+       'Host-OS: ' + \$o.Caption + ' ' + \$o.Version; \
+       'Host-Energieschema: ' + (powercfg /getactivescheme); \
+       \$b = Get-CimInstance Win32_Battery; \
+       'Host-Akku: ' + \$b.EstimatedChargeRemaining + ' %, BatteryStatus ' + \$b.BatteryStatus + ' (2 = am Netz)'" | tr -d '\r'
+  fi
 } > "/tmp/mesa-bench-docker.txt"
 mkdir -p "$ROOT/benches/results"
 rm -rf "$ROOT/benches/results/$NAME"
