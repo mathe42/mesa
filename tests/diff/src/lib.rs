@@ -7,6 +7,8 @@
 //! process; level 2 (`tests/socket.rs`) goes over the real socket to a
 //! server process.
 
+pub mod crash;
+
 use std::io;
 use std::path::{Path, PathBuf};
 

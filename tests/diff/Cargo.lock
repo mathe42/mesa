@@ -506,6 +506,7 @@ dependencies = [
  "mesa-runtime",
  "object",
  "proptest",
+ "serde",
  "serde_json",
  "tempfile",
  "todo-client",
