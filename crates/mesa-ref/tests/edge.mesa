@@ -1,0 +1,113 @@
+// Randfälle für den Referenzinterpreter, die die TODO-App nicht erreicht.
+
+enum Size { small, big }
+
+table owners {
+  id:   u64        key
+  name: str[..20]
+  index by_name(name) unique
+}
+
+table pets {
+  id:    u64         key
+  owner: Id<owners>  ref owners.id
+  name:  str[..20]
+  size:  Size
+  born:  timestamp?
+  index by_owner(owner, name) unique
+}
+
+table tags {
+  id:    u64        key
+  pet:   Id<pets>   ref pets.id
+  label: str[..10]
+  index by_pet(pet)
+  index by_label(label) unique
+}
+
+record PetRow {
+  id:   Id<pets>
+  name: str[..20]
+  born: timestamp?
+}
+
+record TagRow {
+  id:    Id<tags>
+  label: str[..10]
+}
+
+query pet(p: Id<pets>) -> Option<PetRow> {
+  pets.get(p)
+    |> filter size == "big"
+    |> map { id, name, born }
+}
+
+query pets_of(o: Id<owners>) -> Seq<PetRow> {
+  pets.by_owner(owner = o)
+    |> filter size == "big" or name >= "m"
+    |> map { id, name, born }
+    |> limit 3
+}
+
+query tags_of(p: Id<pets>) -> Seq<TagRow> {
+  tags.by_pet(pet = p)
+    |> map { id, label }
+    |> limit 50
+}
+
+txn add_owner(name: str[..20]) -> Id<owners> {
+  let id = owners.insert { id: auto, name }
+  return id
+}
+
+txn add_pet(o: Id<owners>, name: str[..20], size: Size) -> Id<pets> {
+  let id = pets.insert { id: auto, owner: o, name, size, born: 7 }
+  return id
+}
+
+txn add_tag(p: Id<pets>, label: str[..10]) -> Id<tags> {
+  let id = tags.insert { id: auto, pet: p, label }
+  return id
+}
+
+txn move_pet(p: Id<pets>, o: Id<owners>) {
+  let _ = pets.get(p) else abort NotFound
+  pets.update(p) { owner: o }
+}
+
+txn rename_pet(p: Id<pets>, name: str[..20]) -> timestamp? {
+  let x = pets.get(p) else abort NotFound
+  pets.update(x.id) { name }
+  return x.born
+}
+
+txn drop_owner(o: Id<owners>) {
+  let _ = owners.get(o) else abort NotFound
+  owners.delete(o)
+}
+
+txn drop_pet(p: Id<pets>) {
+  let _ = pets.get(p) else abort NotFound
+  pets.delete(p)
+}
+
+txn add_then_fail(o: Id<owners>, name: str[..20], fail: bool) -> Id<pets> {
+  let id = pets.insert { id: auto, owner: o, name, size: "small", born: now() }
+  if fail == true { abort Stop }
+  return id
+}
+
+txn add_two(o: Id<owners>, a: str[..20], b: str[..20]) -> Id<pets> {
+  let first = pets.insert { id: auto, owner: o, name: a, size: "big", born: now() }
+  if not exists(pets.by_owner(owner = o, name = a)) { abort Invisible }
+  let x = pets.get(first) else abort Gone
+  let second = pets.insert { id: auto, owner: o, name: b, size: x.size, born: x.born }
+  return second
+}
+
+txn drop_pet_twice(p: Id<pets>) {
+  let _ = pets.get(p) else abort NotFound
+  pets.delete(p)
+  if exists(pets.get(p)) { abort StillThere }
+  let _ = pets.get(p) else abort Gone
+}
