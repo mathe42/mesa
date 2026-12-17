@@ -1,12 +1,12 @@
-# 0009 – Offene Sprachfragen aus S1
+# 0009 – Sprachfragen aus S1
 
-**Status:** Entwurf  
+**Status:** angenommen (Rückfrage am 2026-12-17)  
 **Datum:** 2026-12-17  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 3 und 3.5
 
 ## Problem
 
-Beim Bau von S1 mussten einige Fragen entschieden werden, die weder das Konzept noch `todo.mesa` klären. Der Compiler setzt jeweils die Empfehlung um. Jede davon lässt sich noch ändern, solange niemand darauf baut.
+Beim Bau von S1 mussten einige Fragen entschieden werden, die weder das Konzept noch `todo.mesa` klären. Alle Empfehlungen wurden bestätigt und sind umgesetzt.
 
 ## Fragen, Optionen und Empfehlungen
 
@@ -47,7 +47,7 @@ Es gibt keine. Eine Zeichenkette kann deshalb kein `"` enthalten, und `\` steht 
 - **A:** so lassen. Wenn später Escapes dazukommen, wird ein heute gültiges Literal mit `\` anders gelesen. Das wäre ein Bruch.
 - **B:** `\` in Zeichenketten schon jetzt verbieten (ein neuer Code M1008). Escapes lassen sich dann später ohne Bruch ergänzen.
 
-**Empfehlung B, noch nicht umgesetzt.** Der Aufwand ist klein, aber es ist eine Regel, die das Konzept nicht nennt.
+**Empfehlung B (umgesetzt, Code M1008).**
 
 ### 6. Zurückgezogene Diagnosecodes
 
@@ -55,12 +55,12 @@ Es gibt keine. Eine Zeichenkette kann deshalb kein `"` enthalten, und `\` steht 
 
 ### 7. Spaltenangabe im Beispiel aus 3.5
 
-Das Beispiel nennt `todo.mesa:31:5`, die gezeigte Zeile ist aber nur mit zwei Leerzeichen eingerückt (Spalte 3). Der Compiler meldet die tatsächliche Spalte. Das betrifft nur das Konzept-Dokument.
+Das Beispiel nennt `todo.mesa:31:5`, die gezeigte Zeile ist aber nur mit zwei Leerzeichen eingerückt (Spalte 3). Der Compiler meldet die tatsächliche Spalte. Das betrifft nur das Konzept-Dokument: ein Versehen, keine Änderung nötig.
 
 ### 8. Kopfkommentar in `todo.mesa`
 
-`todo.mesa` verweist auf „Konzept 0.2“, das Konzept steht bei 0.3. Inhaltlich passt die Datei zu Abschnitt 4.1. Die Datei bleibt unverändert, bis du entscheidest.
+`todo.mesa` verweist auf „Konzept 0.2“, das Konzept steht bei 0.3. Inhaltlich passt die Datei zu Abschnitt 4.1. Ein Versehen; die Datei bleibt unverändert.
 
 ## Entscheidung
 
-Offen: Bitte die Empfehlungen bestätigen oder ändern.
+Alle Empfehlungen gelten. Die Punkte 7 und 8 sind Versehen in den Dokumenten und haben keine Folgen für den Compiler.
