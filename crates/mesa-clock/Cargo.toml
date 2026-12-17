@@ -1,0 +1,9 @@
+[package]
+name = "mesa-clock"
+description = "The exchangeable clock of Mesa and the rule that makes transaction time strictly monotone"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

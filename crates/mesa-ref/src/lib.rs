@@ -9,7 +9,6 @@
 //! unknown table, a type mismatch, `update` of a missing row, which M2207
 //! rules out) is a bug and panics.
 
-mod clock;
 mod eval;
 mod value;
 
@@ -18,7 +17,7 @@ use std::fmt;
 
 use mesa_ir::lir::{Module, Op, Type, Value};
 
-pub use clock::{Clock, ManualClock, SystemClock};
+use mesa_clock::{Clock, next_time};
 
 /// Maps the counter of a table to the key handed out by `auto`.
 ///
@@ -198,11 +197,7 @@ impl<C: Clock, I: IdScheme> Interpreter<C, I> {
             None => return Err(CallError::UnknownOp(op.into())),
         };
         let params = value::bind_args(&self.module.schema, &t.params, args)?;
-        let clock = self.clock.now();
-        let now = match self.state.last_time {
-            Some(last) => clock.max(last.saturating_add(1)),
-            None => clock,
-        };
+        let now = next_time(self.clock.now(), self.state.last_time);
         let mut state = self.state.clone();
         let result = eval::txn(&self.module.schema, &mut state, t, params, now, &self.ids);
         if result.is_ok() {

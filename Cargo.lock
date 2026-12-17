@@ -68,6 +68,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesa-clock"
+version = "0.1.0"
+
+[[package]]
 name = "mesa-ir"
 version = "0.1.0"
 dependencies = [
@@ -80,6 +84,7 @@ name = "mesa-ref"
 version = "0.1.0"
 dependencies = [
  "mesa-check",
+ "mesa-clock",
  "mesa-ir",
  "mesa-syntax",
 ]

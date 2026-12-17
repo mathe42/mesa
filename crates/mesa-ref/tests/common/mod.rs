@@ -4,8 +4,9 @@
 
 #![allow(dead_code)]
 
+use mesa_clock::ManualClock;
 use mesa_ir::lir::{Module, Value};
-use mesa_ref::{Abort, Interpreter, ManualClock, QueryResult, Record, ScrambledIds, TxnResult};
+use mesa_ref::{Abort, Interpreter, QueryResult, Record, ScrambledIds, TxnResult};
 
 pub fn compile(name: &str, src: &str) -> Module {
     let file = mesa_syntax::parse(0, src).expect("parses");

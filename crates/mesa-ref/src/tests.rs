@@ -3,7 +3,9 @@ use std::collections::HashSet;
 
 use mesa_ir::lir::*;
 
-use super::{Clock, IdScheme, Interpreter, ManualClock, QueryResult, ScrambledIds, SystemClock};
+use mesa_clock::ManualClock;
+
+use super::{IdScheme, Interpreter, QueryResult, ScrambledIds};
 use crate::value::compare;
 
 #[test]
@@ -11,19 +13,6 @@ fn scrambled_ids_are_distinct_and_not_monotone() {
     let ids: Vec<u64> = (1..=10_000).map(|c| ScrambledIds.id("t", c)).collect();
     assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
     assert!(ids.windows(2).any(|w| w[0] > w[1]));
-}
-
-#[test]
-fn system_clock_is_after_2026() {
-    assert!(SystemClock.now() > 1_767_225_600_000_000);
-}
-
-#[test]
-fn manual_clock_is_shared() {
-    let a = ManualClock::new(5);
-    let mut b = a.clone();
-    a.set(-7);
-    assert_eq!(b.now(), -7);
 }
 
 #[test]
