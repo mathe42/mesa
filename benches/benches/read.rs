@@ -9,8 +9,8 @@
 //! - `MESA_BENCH_SIZE`: `full` (default) or `tiny`;
 //! - `MESA_BENCH_DIR`: the prepared directory (default `target/bench/<size>`);
 //! - `MESA_BENCH_SERVER`: the server (default `target/release/todo-server`);
-//! - `MESA_BENCH_PG`: the conninfo of PostgreSQL; without it PostgreSQL is
-//!   not measured, and the run says so.
+//! - `MESA_BENCH_PG`: the conninfo of PostgreSQL; without it (or empty)
+//!   PostgreSQL is not measured, and the run says so.
 
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -82,12 +82,15 @@ fn read(c: &mut Criterion) {
             Box::new(Sqlite::open(&data.sqlite_path()).unwrap_or_else(|e| panic!("{e}"))),
         ),
     ];
-    match std::env::var("MESA_BENCH_PG") {
-        Ok(conninfo) => systems.push((
+    match std::env::var("MESA_BENCH_PG")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        Some(conninfo) => systems.push((
             "postgres",
             Box::new(pg::Pg::connect(&conninfo).unwrap_or_else(|e| panic!("{e}"))),
         )),
-        Err(_) => eprintln!("bench: PostgreSQL wird nicht gemessen (MESA_BENCH_PG fehlt)"),
+        None => eprintln!("bench: PostgreSQL wird nicht gemessen (MESA_BENCH_PG fehlt)"),
     }
 
     // Same results before anything is measured (a sample; `bench-check`
