@@ -1,0 +1,104 @@
+mesa: bereit auf /work/mesa/target/bench/full/todo.sock (Daten in /work/mesa/target/bench/full/mesa)
+Benchmarking get_todo/mesa_socket
+Benchmarking get_todo/mesa_socket: Warming up for 3.0000 s
+Benchmarking get_todo/mesa_socket: Collecting 100 samples in estimated 5.0039 s (76k iterations)
+Benchmarking get_todo/mesa_socket: Analyzing
+get_todo/mesa_socket    time:   [64.035 µs 64.800 µs 65.570 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  2 (2.00%) low mild
+  1 (1.00%) high severe
+Benchmarking get_todo/mesa_inproc
+Benchmarking get_todo/mesa_inproc: Warming up for 3.0000 s
+Benchmarking get_todo/mesa_inproc: Collecting 100 samples in estimated 5.0028 s (5.3M iterations)
+Benchmarking get_todo/mesa_inproc: Analyzing
+get_todo/mesa_inproc    time:   [945.45 ns 955.18 ns 965.75 ns]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+Benchmarking get_todo/sqlite
+Benchmarking get_todo/sqlite: Warming up for 3.0000 s
+Benchmarking get_todo/sqlite: Collecting 100 samples in estimated 5.0067 s (1.3M iterations)
+Benchmarking get_todo/sqlite: Analyzing
+get_todo/sqlite         time:   [4.2630 µs 4.4942 µs 4.7474 µs]
+Found 16 outliers among 100 measurements (16.00%)
+  10 (10.00%) high mild
+  6 (6.00%) high severe
+Benchmarking get_todo/postgres
+Benchmarking get_todo/postgres: Warming up for 3.0000 s
+Benchmarking get_todo/postgres: Collecting 100 samples in estimated 5.5838 s (45k iterations)
+Benchmarking get_todo/postgres: Analyzing
+get_todo/postgres       time:   [120.08 µs 120.78 µs 121.52 µs]
+Found 6 outliers among 100 measurements (6.00%)
+  4 (4.00%) high mild
+  2 (2.00%) high severe
+
+Benchmarking open_todos_klein/mesa_socket
+Benchmarking open_todos_klein/mesa_socket: Warming up for 3.0000 s
+Benchmarking open_todos_klein/mesa_socket: Collecting 100 samples in estimated 5.2854 s (30k iterations)
+Benchmarking open_todos_klein/mesa_socket: Analyzing
+open_todos_klein/mesa_socket
+                        time:   [176.70 µs 178.10 µs 179.59 µs]
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+Benchmarking open_todos_klein/mesa_inproc
+Benchmarking open_todos_klein/mesa_inproc: Warming up for 3.0000 s
+Benchmarking open_todos_klein/mesa_inproc: Collecting 100 samples in estimated 5.1876 s (96k iterations)
+Benchmarking open_todos_klein/mesa_inproc: Analyzing
+open_todos_klein/mesa_inproc
+                        time:   [52.262 µs 52.706 µs 53.181 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  3 (3.00%) high mild
+Benchmarking open_todos_klein/sqlite
+Benchmarking open_todos_klein/sqlite: Warming up for 3.0000 s
+Benchmarking open_todos_klein/sqlite: Collecting 100 samples in estimated 5.3088 s (71k iterations)
+Benchmarking open_todos_klein/sqlite: Analyzing
+open_todos_klein/sqlite time:   [73.844 µs 74.604 µs 75.394 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking open_todos_klein/postgres
+Benchmarking open_todos_klein/postgres: Warming up for 3.0000 s
+Benchmarking open_todos_klein/postgres: Collecting 100 samples in estimated 5.7617 s (25k iterations)
+Benchmarking open_todos_klein/postgres: Analyzing
+open_todos_klein/postgres
+                        time:   [225.81 µs 227.64 µs 229.63 µs]
+Found 8 outliers among 100 measurements (8.00%)
+  6 (6.00%) high mild
+  2 (2.00%) high severe
+
+Benchmarking open_todos_gross/mesa_socket
+Benchmarking open_todos_gross/mesa_socket: Warming up for 3.0000 s
+Benchmarking open_todos_gross/mesa_socket: Collecting 100 samples in estimated 7.1104 s (15k iterations)
+Benchmarking open_todos_gross/mesa_socket: Analyzing
+open_todos_gross/mesa_socket
+                        time:   [493.60 µs 512.66 µs 533.59 µs]
+Found 11 outliers among 100 measurements (11.00%)
+  5 (5.00%) high mild
+  6 (6.00%) high severe
+Benchmarking open_todos_gross/mesa_inproc
+Benchmarking open_todos_gross/mesa_inproc: Warming up for 3.0000 s
+Benchmarking open_todos_gross/mesa_inproc: Collecting 100 samples in estimated 6.3650 s (20k iterations)
+Benchmarking open_todos_gross/mesa_inproc: Analyzing
+open_todos_gross/mesa_inproc
+                        time:   [315.72 µs 318.67 µs 321.66 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+Benchmarking open_todos_gross/sqlite
+Benchmarking open_todos_gross/sqlite: Warming up for 3.0000 s
+Benchmarking open_todos_gross/sqlite: Collecting 100 samples in estimated 5.5277 s (15k iterations)
+Benchmarking open_todos_gross/sqlite: Analyzing
+open_todos_gross/sqlite time:   [400.57 µs 418.41 µs 438.39 µs]
+Found 14 outliers among 100 measurements (14.00%)
+  1 (1.00%) high mild
+  13 (13.00%) high severe
+Benchmarking open_todos_gross/postgres
+Benchmarking open_todos_gross/postgres: Warming up for 3.0000 s
+
+Warning: Unable to complete 100 samples in 5.0s. You may wish to increase target time to 5.5s, enable flat sampling, or reduce sample count to 60.
+Benchmarking open_todos_gross/postgres: Collecting 100 samples in estimated 5.4570 s (5050 iterations)
+Benchmarking open_todos_gross/postgres: Analyzing
+open_todos_gross/postgres
+                        time:   [1.0700 ms 1.0781 ms 1.0865 ms]
+Found 4 outliers among 100 measurements (4.00%)
+  2 (2.00%) high mild
+  2 (2.00%) high severe
+

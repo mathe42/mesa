@@ -1,0 +1,9 @@
+pgbench	get_todo	1	85913	10	8592.967895		
+pgbench	get_todo	4	227172	10	22726.551976		
+pgbench	get_todo	8	474061	10	47423.646749		
+pgbench	open_todos_klein	1	51479	10	5149.100770		
+pgbench	open_todos_klein	4	131835	10	13189.754582		
+pgbench	open_todos_klein	8	190282	10	19032.539419		
+pgbench	open_todos_gross	1	12571	10	1257.312109		
+pgbench	open_todos_gross	4	30114	10	3012.335631		
+pgbench	open_todos_gross	8	30286	10	3029.526732		

@@ -1,0 +1,2 @@
+SQLite 3.55.0
+ok: 110000 Aufrufe gleich auf Mesa (Socket), Mesa (im Prozess), SQLite (mesa-bench data v1 full: 990x100 + 10x1000, seed 0x5eed0016)
