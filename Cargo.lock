@@ -523,6 +523,10 @@ dependencies = [
 name = "mesa-proto"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "proptest",
+ "serde",
+ "serde_json",
  "sha2",
 ]
 

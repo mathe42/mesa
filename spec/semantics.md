@@ -191,7 +191,7 @@ Eine Transaktion bricht mit genau einem Grund ab:
 - einer ihrer Abbruchmarken (`abort NotFound`), aufgelistet in `aborts`;
 - einem der drei eingebauten Fehler `Conflict`, `ReferenceMissing` und `ReferenceInUse`, die jede Transaktion hat.
 
-Die Nummerierung im Protokoll legt S4 fest.
+Ihre Codes im Protokoll stehen in `spec/protocol.md`, Abschnitt 3.2: feste Nummern für die eingebauten Fehler, ein Hash des Namens für die Abbruchmarken.
 
 ### 5.4 Schlüsselvergabe
 
@@ -199,7 +199,7 @@ Die Nummerierung im Protokoll legt S4 fest.
 
 ## 6. Aufrufe
 
-Bevor eine Operation läuft, werden ihre Argumente geprüft: Anzahl, Typ, Enum-Variante und Längengrenze von Zeichenketten in Bytes. Ein ungültiges Argument ist ein Fehler des Aufrufs, kein Abbruch der Transaktion. Die Operation läuft dann gar nicht, auch die Uhr wird nicht gelesen. Wie der Server solche Fehler meldet, legt S4 fest (Konzept, Abschnitt 8: Grenzen werden beim Dekodieren geprüft).
+Bevor eine Operation läuft, werden ihre Argumente geprüft: Anzahl, Typ, Enum-Variante und Längengrenze von Zeichenketten in Bytes. Ein ungültiges Argument ist ein Fehler des Aufrufs, kein Abbruch der Transaktion. Die Operation läuft dann gar nicht, auch die Uhr wird nicht gelesen. Der Server meldet sie als `Error(BadPayload)` mit einer Meldung, die den Parameter nennt, und hinterlässt keinen Eintrag in `_requests` (`spec/protocol.md`, Abschnitt 4).
 
 ## 7. Beispiele aus der TODO-App
 

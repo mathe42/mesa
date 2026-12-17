@@ -4,5 +4,13 @@
 //! derive method IDs and abort codes. It knows nothing of the L-IR: the
 //! canonical signature of an operation comes from `mesa_ir::lir::signature`,
 //! this crate only hashes it.
+//!
+//! - [`frame`]: request and response headers, status and error codes;
+//! - [`ids`]: method IDs and abort codes;
+//! - [`payload`]: postcard payloads and the fingerprint of parameters;
+//! - [`api`]: the model of `api.json`.
 
+pub mod api;
+pub mod frame;
 pub mod ids;
+pub mod payload;

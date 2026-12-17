@@ -1,6 +1,6 @@
 # Speicherlayout
 
-Stand: S3, Formatversion 1, MVP-Konzept 0.3 (Abschnitte 7, 8 und 11), ADR 0002, 0005, 0006 und 0013.
+Stand: S4, Formatversion 1, MVP-Konzept 0.3 (Abschnitte 7, 8 und 11), ADR 0002, 0005, 0006 und 0013.
 
 Dieses Dokument legt fest, wie eine Mesa-Datenbank in LMDB liegt: die benannten Datenbanken, der Katalog, das Format der Zeilen, die Schema-Prüfsumme und der Wiederholungsschutz. Wie einzelne Werte in Schlüsseln stehen und wie `auto` Schlüssel vergibt, steht in `spec/keys.md`. Alles hier gehört zu **Formatversion 1**. Eine Änderung braucht eine neue Formatversion.
 
@@ -110,7 +110,7 @@ Die Schlüssel sind ASCII-Zeichenketten ohne Endmarke. Zahlen stehen in Schlüss
 
 ## 6. Wiederholungsschutz `_requests`
 
-Festgelegt in S3, benutzt ab S4 mit dem Protokoll (Konzept, Abschnitt 8). In S3 wird die Datenbank angelegt und bleibt leer.
+Festgelegt in S3, benutzt ab S4 mit dem Protokoll (Konzept, Abschnitt 8; `spec/protocol.md`, Abschnitt 5).
 
 **Schlüssel:** die Vorgangs-ID, 16 Bytes, so wie sie im Rahmen steht. Die Vorgangs-ID 0 steht für Abfragen und ist nie ein Eintrag.
 
@@ -122,13 +122,13 @@ Festgelegt in S3, benutzt ab S4 mit dem Protokoll (Konzept, Abschnitt 8). In S3 
 | Methoden-ID, `u32` Big-Endian | 4 |
 | Fingerabdruck der Parameter: SHA-256 über ihre kanonische Kodierung | 32 |
 | Zeit der Transaktion, `i64` in Schlüsselkodierung | 8 |
-| gespeicherte Antwort: Status, Flags und Nutzlast, wie sie im Antwortrahmen stehen | Rest |
+| gespeicherte Antwort: Status (1 Byte), ein reserviertes Byte `00`, Flags (2 Bytes), Code (4 Bytes), danach die Nutzlast; alles wie im Antwortrahmen, ohne Magic, Version und Länge | Rest |
 
 - Der Eintrag wird in derselben Schreibtransaktion geschrieben wie die Wirkung der Transaktion.
-- Gespeichert wird das Endergebnis, auch ein fachlicher Abbruch (Bauplan, Kommunikationsschicht). Bei einem Abbruch werden die Wirkungen verworfen, der Eintrag bleibt. Wie das geht, etwa mit einer verschachtelten LMDB-Transaktion für den Rumpf, entscheidet S4.
-- Eine Wiederholung mit derselben Methode und demselben Fingerabdruck liefert die gespeicherte Antwort. Eine andere Methode oder ein anderer Fingerabdruck ergibt `RequestIdReused`.
-- Ein Aufruf mit ungültigen Argumenten läuft nie (`spec/semantics.md`, Abschnitt 6) und hinterlässt keinen Eintrag.
-- Was „kanonische Kodierung der Parameter“ heißt, die Nummern der Status und das Format der Antwort legt S4 fest. Aufbewahrungsfristen kommen später; das Zeitfeld macht sie möglich.
+- Gespeichert wird das Endergebnis, `Ok` oder `Abort` (Bauplan, Kommunikationsschicht). Der Rumpf der Transaktion läuft in einer verschachtelten LMDB-Transaktion. Bei einem Abbruch wird nur sie verworfen: Zeilen, Indizes und Zähler bleiben wie vorher, `last_time` wird nicht fortgeschrieben, aber der Eintrag in `_requests` wird in der äußeren Transaktion geschrieben und übernommen. Die Zeit im Eintrag ist dann die Zeit, die die Transaktion gehabt hätte.
+- Eine Wiederholung mit derselben Methode und demselben Fingerabdruck liefert die gespeicherte Antwort. Eine andere Methode oder ein anderer Fingerabdruck ergibt `RequestIdReused`. Beides liest die Uhr nicht und schreibt nichts.
+- Ein Aufruf mit ungültigen Argumenten läuft nie (`spec/semantics.md`, Abschnitt 6) und hinterlässt keinen Eintrag, ebenso jeder andere Fehler (`Error(…)`).
+- Der Fingerabdruck ist SHA-256 über die postcard-Kodierung der dekodierten Parameter (`spec/protocol.md`, Abschnitte 4 und 5). Aufbewahrungsfristen kommen später; das Zeitfeld macht sie möglich.
 
 ## 7. Anlegen und Öffnen
 
