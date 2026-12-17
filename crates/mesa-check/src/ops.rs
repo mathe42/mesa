@@ -362,6 +362,7 @@ impl<'a> OpChecker<'a> {
             .as_ref()
             .map(|te| (self.names.value_type(te, self.diags), te.span));
         let mut returned = false;
+        let mut read = ReadRows::default();
 
         for stmt in &t.body {
             match &stmt.kind {
@@ -371,6 +372,7 @@ impl<'a> OpChecker<'a> {
                     else_abort,
                 } => {
                     let bound = self.let_call(call, else_abort.as_ref(), &env);
+                    read.after_let(name, call, self.schema);
                     if let Some(abort) = else_abort {
                         self.abort(abort);
                     }
@@ -387,7 +389,10 @@ impl<'a> OpChecker<'a> {
                     self.txn_cond(cond, &env);
                     self.abort(abort);
                 }
-                StmtKind::Exec(call) => self.exec_call(call, &env),
+                StmtKind::Exec(call) => {
+                    self.exec_call(call, &env);
+                    self.row_read(call, &mut read);
+                }
                 StmtKind::Return(expr) => {
                     returned = true;
                     match &ret {
@@ -498,6 +503,52 @@ impl<'a> OpChecker<'a> {
                 "nicht erlaubt",
                 "in Transaktionen gibt es Indexzugriffe nur in `exists(…)`",
             )),
+        }
+    }
+
+    /// M2207: `update` and `delete` need a row of the same table read
+    /// (or inserted) before with the same key expression, and no `delete`
+    /// on that table in between (ADR 0010).
+    fn row_read(&mut self, call: &Call, read: &mut ReadRows) {
+        if !matches!(call.kind, CallKind::Update(_) | CallKind::Delete)
+            || self.schema.table(&call.table.name).is_none()
+        {
+            return;
+        }
+        let [arg] = call.args.as_slice() else {
+            return;
+        };
+        if arg.name.is_some() {
+            return;
+        }
+        let table = &call.table.name;
+        let key = key_text(&arg.value);
+        let known = key
+            .as_ref()
+            .is_some_and(|k| read.keys.contains(&(table.clone(), k.clone())));
+        if !known {
+            let method = call.kind.method_name();
+            let shown = key.as_deref().unwrap_or("id");
+            let mut d = Diagnostic::new(
+                codes::ROW_NOT_READ,
+                format!("`{method}` auf `{table}` ohne vorher gelesene Zeile"),
+                call.span,
+                "die Zeile könnte fehlen",
+                format!(
+                    "lies die Zeile vorher mit `let _ = {table}.get({shown}) else abort NotFound`"
+                ),
+            );
+            if let Some((_, span)) = read.deletes.iter().rev().find(|(t, _)| t == table) {
+                d = d.with_secondary(
+                    *span,
+                    format!("danach ist keine Zeile von `{table}` mehr sicher vorhanden"),
+                );
+            }
+            self.push(d);
+        }
+        if matches!(call.kind, CallKind::Delete) {
+            read.keys.retain(|(t, _)| t != table);
+            read.deletes.push((table.clone(), call.span));
         }
     }
 
@@ -1004,6 +1055,51 @@ impl<'a> OpChecker<'a> {
                 ));
             }
         }
+    }
+}
+
+/// Rows of a transaction known to exist, as `(table, key expression)`.
+#[derive(Default)]
+struct ReadRows {
+    keys: Vec<(String, String)>,
+    deletes: Vec<(String, Span)>,
+}
+
+impl ReadRows {
+    /// `let x = T.get(k)` makes `k` and `x.<key>` known, `let x = T.insert`
+    /// makes `x` known.
+    fn after_let(&mut self, name: &Ident, call: &Call, schema: &Schema) {
+        let Some(table) = schema.table(&call.table.name) else {
+            return;
+        };
+        let bound = name.name != "_";
+        match &call.kind {
+            CallKind::Get => {
+                if let [arg] = call.args.as_slice()
+                    && arg.name.is_none()
+                    && let Some(key) = key_text(&arg.value)
+                {
+                    self.keys.push((table.name.clone(), key));
+                }
+                if bound {
+                    let key = format!("{}.{}", name.name, table.fields[table.key].name);
+                    self.keys.push((table.name.clone(), key));
+                }
+            }
+            CallKind::Insert(_) if bound => {
+                self.keys.push((table.name.clone(), name.name.clone()));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The key expression as written, if it is a name or a row field.
+fn key_text(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.clone()),
+        ExprKind::Field { base, field } => Some(format!("{}.{}", base.name, field.name)),
+        _ => None,
     }
 }
 

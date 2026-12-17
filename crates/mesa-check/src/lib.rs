@@ -152,6 +152,36 @@ mod tests {
     }
 
     #[test]
+    fn update_and_delete_need_a_read_row() {
+        let ok = [
+            "txn t(x: Id<b>) { let _ = b.get(x) else abort M  b.update(x) { n: 1 }  b.delete(x) }",
+            "txn t(x: Id<b>) { let r = b.get(x) else abort M  b.delete(r.id) }",
+            "txn t(x: Id<a>, p: P) { let y = b.insert { id: auto, a_id: x, p, n: 1, d: 5 }  b.update(y) { n: 2 } }",
+        ];
+        for src in ok {
+            run(&format!("{BASE}\n{src}")).unwrap_or_else(|d| panic!("{src}: {d:#?}"));
+        }
+        assert_eq!(
+            with("txn t(x: Id<b>) { b.update(x) { n: 1 } }"),
+            vec![codes::ROW_NOT_READ]
+        );
+        assert_eq!(
+            with("txn t(x: Id<b>, y: Id<b>) { let _ = b.get(y) else abort M  b.delete(x) }"),
+            vec![codes::ROW_NOT_READ]
+        );
+        assert_eq!(
+            with(
+                "txn t(x: Id<b>, y: Id<b>) { let _ = b.get(x) else abort M  let _ = b.get(y) else abort M  b.delete(y)  b.update(x) { n: 1 } }"
+            ),
+            vec![codes::ROW_NOT_READ]
+        );
+        assert_eq!(
+            with("txn t(x: Id<a>) { let _ = a.get(x) else abort M  b.delete(x) }"),
+            vec![codes::ROW_NOT_READ, codes::ID_MISMATCH]
+        );
+    }
+
+    #[test]
     fn txn_rules() {
         assert_eq!(
             with("txn t(x: Id<b>) { let r = b.get(x) else abort M  if r.d == 1 { abort Late } }"),
@@ -162,7 +192,7 @@ mod tests {
             vec![codes::TYPE_MISMATCH]
         );
         assert_eq!(
-            with("txn t(x: Id<b>) { b.update(x) { n: 1, n: 2 } }"),
+            with("txn t(x: Id<b>) { let _ = b.get(x) else abort M  b.update(x) { n: 1, n: 2 } }"),
             vec![codes::DUPLICATE_NAME]
         );
         assert_eq!(
@@ -170,7 +200,7 @@ mod tests {
             vec![codes::DUPLICATE_NAME]
         );
         assert_eq!(
-            with("txn t(x: Id<b>) -> Id<b> { b.delete(x) }"),
+            with("txn t(x: Id<b>) -> Id<b> { let _ = b.get(x) else abort M  b.delete(x) }"),
             vec![codes::RETURN_MISMATCH]
         );
         assert_eq!(

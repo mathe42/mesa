@@ -25,5 +25,6 @@ record TodoRow {
 }
 
 txn rename_todo(todo: Id<todos>, title: str[..200]) {
+  let _ = todos.get(todo) else abort NotFound
   todos.update(todo) { name: title }
 }

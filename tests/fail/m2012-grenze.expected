@@ -1,7 +1,7 @@
 error[M2012]: `str[..300]` passt nicht in `str[..200]`
-   --> m2012-grenze.mesa:28:24
+   --> m2012-grenze.mesa:29:24
    |
-28 |   todos.update(todo) { title }
+29 |   todos.update(todo) { title }
    |                        ^^^^^ bis zu 300 Bytes, Platz für 200
    |
    = hinweis: verkleinere die Grenze auf höchstens `str[..200]`

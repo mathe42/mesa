@@ -116,6 +116,7 @@ pub mod codes {
     pub const AUTO_MISPLACED: Code = Code(2204);
     pub const STATEMENT_FORM: Code = Code(2205);
     pub const RETURN_MISMATCH: Code = Code(2206);
+    pub const ROW_NOT_READ: Code = Code(2207);
 
     // Schema.
     pub const KEY_COUNT: Code = Code(2301);
@@ -167,6 +168,10 @@ pub mod codes {
         (AUTO_MISPLACED, "`auto` falsch verwendet"),
         (STATEMENT_FORM, "Anweisung hat keine erlaubte Form"),
         (RETURN_MISMATCH, "Rückgabe fehlt oder ist nicht erlaubt"),
+        (
+            ROW_NOT_READ,
+            "`update` oder `delete` ohne vorher gelesene Zeile",
+        ),
         (KEY_COUNT, "Tabelle braucht genau ein Schlüsselfeld"),
         (KEY_NOT_U64, "Schlüsselfeld ist nicht `u64`"),
         (OPTIONAL_IN_KEY, "optionales Feld in Schlüssel oder Index"),

@@ -25,5 +25,6 @@ record TodoRow {
 }
 
 txn set_done(todo: Id<todos>) {
+  let _ = todos.get(todo) else abort NotFound
   todos.update(todo) { done: "ja" }
 }

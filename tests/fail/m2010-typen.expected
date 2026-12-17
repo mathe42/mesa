@@ -1,7 +1,7 @@
 error[M2010]: Typen passen nicht: erwartet `bool`, gefunden eine Zeichenkette
-   --> m2010-typen.mesa:28:30
+   --> m2010-typen.mesa:29:30
    |
-28 |   todos.update(todo) { done: "ja" }
+29 |   todos.update(todo) { done: "ja" }
    |                              ^^^^ ist eine Zeichenkette
    |
    = hinweis: hier ist ein Wert vom Typ `bool` nötig

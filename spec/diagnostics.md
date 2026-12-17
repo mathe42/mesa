@@ -1,6 +1,6 @@
 # Diagnosen und Prüfregeln
 
-Stand: S1, MVP-Konzept 0.3, Abschnitt 3.5.
+Stand: S2, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010.
 
 ## Codes sind stabil
 
@@ -77,6 +77,7 @@ Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verst
 | M2204 | `auto` fehlt am Schlüssel oder steht anderswo | 3.4 | `m2204-auto` |
 | M2205 | Anweisung hat keine erlaubte Form | 3.4 | `m2205-anweisung` |
 | M2206 | Rückgabe fehlt oder ist nicht deklariert | 3.4 | `m2206-rueckgabe` |
+| M2207 | `update` oder `delete` ohne vorher gelesene Zeile | ADR 0010 | `m2207-ohne-get` |
 | M2301 | Tabelle ohne oder mit mehreren Schlüsselfeldern | 3.2 | `m2301-schluessel` |
 | M2302 | Schlüsselfeld ist nicht `u64` | 3.2 | `m2302-u64` |
 | M2303 | optionales Feld als Schlüssel oder im Index | 3.5 kein Schlüsselfeld optional | `m2303-optional` |
@@ -107,6 +108,8 @@ Ein optionaler Wert passt nie in ein Pflichtziel (M2010). `Id<A>`, `Id<B>` und `
 **`map`** wählt genau die Felder des Rückgabe-Records aus, in beliebiger Reihenfolge. Jedes Feld muss an das gleichnamige Record-Feld zuweisbar sein.
 
 **Bedingungen in Transaktionen** verwenden Parameter, Variablen, Felder gelesener Zeilen (`x.feld`), `now()`, Literale und `exists(<Zugriff>)`. Ein Zugriff in `exists` ist `get` oder ein Indexzugriff und braucht kein `limit`.
+
+**`update` und `delete`** brauchen eine Zeile, deren Existenz feststeht: Vorher steht in derselben Transaktion `let x = T.get(k) else abort …` oder `let k = T.insert { … }` derselben Tabelle, und der Schlüssel wird genauso geschrieben (`k`, bei einer gelesenen Zeile auch `x.<schlüssel>`). Ein `delete` auf der Tabelle macht alle bis dahin bekannten Zeilen dieser Tabelle wieder unsicher (M2207, ADR 0010). Zur Laufzeit kann `update` oder `delete` deshalb keine fehlende Zeile treffen.
 
 **Abbruchnamen** dürfen nicht `Conflict`, `ReferenceMissing` oder `ReferenceInUse` heißen. Diese drei Fehler gibt es immer (M2001).
 

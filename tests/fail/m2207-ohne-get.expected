@@ -1,0 +1,11 @@
+error[M2207]: `update` auf `todos` ohne vorher gelesene Zeile
+   --> m2207-ohne-get.mesa:30:3
+   |
+29 |   todos.delete(other)
+   |   ------------------- danach ist keine Zeile von `todos` mehr sicher vorhanden
+30 |   todos.update(todo) { done: true }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ die Zeile könnte fehlen
+   |
+   = hinweis: lies die Zeile vorher mit `let _ = todos.get(todo) else abort NotFound`
+
+mesa check: 1 Fehler in m2207-ohne-get

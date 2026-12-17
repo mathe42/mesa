@@ -1,7 +1,7 @@
 error[M2202]: `update` ändert den Schlüssel `id`
-   --> m2202-update.mesa:28:24
+   --> m2202-update.mesa:29:24
    |
-28 |   todos.update(todo) { id: other }
+29 |   todos.update(todo) { id: other }
    |                        ^^ Schlüssel sind unveränderlich
    |
    = hinweis: lege eine neue Zeile an und lösche die alte
