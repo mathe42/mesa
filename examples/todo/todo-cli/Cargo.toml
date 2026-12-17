@@ -1,0 +1,19 @@
+[package]
+name = "todo-cli"
+description = "todo: the command line of the TODO example, on the generated client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "todo"
+path = "src/main.rs"
+
+[dependencies]
+todo-client = { path = "../../../target/mesa/todo/client" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

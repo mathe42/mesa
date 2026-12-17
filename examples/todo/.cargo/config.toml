@@ -1,0 +1,4 @@
+[build]
+# The target directory of the Mesa workspace (ADR 0014, No. 7): the apps
+# land next to todo-server in target/debug.
+target-dir = "../../target"

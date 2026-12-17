@@ -1,0 +1,12 @@
+# The applications of the TODO example (MVP concept, sections 4.3 and 4.4):
+# `todo` on the command line and the HTTP bridge `todo-web`. Its own
+# workspace, because both depend on the generated client under
+# target/mesa/todo, which exists only after `mesa build examples/todo`.
+# The test `build_todo_and_run_the_differential_test` in mesa-cli builds
+# the generat and runs the tests here.
+[workspace]
+resolver = "3"
+members = ["todo-cli"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
