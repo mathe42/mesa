@@ -87,9 +87,13 @@
 
 // ---------- Fehler ----------
 class ApiError extends Error {
-  constructor(status, code, message) { super(message || code); this.status = status; this.code = code; }
+  constructor(status, code, message) { super(message || code); this.status = status; this.code = code; this.detail = message; }
 }
+// Keine Antwort innerhalb der Zeitgrenze: ob eine Aktion gewirkt hat, ist unbekannt.
+class TimeoutError extends Error {}
+const TIMEOUT_MS = 10000;
 const MESSAGES = {
+  Unavailable: "todo-server ist nicht erreichbar. Läuft er?",
   EmptyTitle: "Der Titel darf nicht leer sein.",
   NotFound: "Nicht gefunden – vielleicht schon gelöscht.",
   ListNotFound: "Die Liste gibt es nicht mehr.",
@@ -100,8 +104,21 @@ const MESSAGES = {
   RequestIdReused: "Vorgangs-ID wurde für etwas anderes benutzt.",
 };
 function messageFor(e) {
-  if (e instanceof ApiError) return MESSAGES[e.code] || `Fehler ${e.status}: ${e.code}`;
+  if (e instanceof ApiError) {
+    if (MESSAGES[e.code]) return MESSAGES[e.code];
+    const detail = e.detail || e.code;
+    if (e.status === 400) return `Eingabe abgelehnt: ${detail}`;
+    if (e.status >= 500) return `Fehler im Server: ${detail}`;
+    return `Fehler ${e.status}: ${detail}`;
+  }
+  if (e instanceof TimeoutError) return "Keine Antwort von todo-web. Ob die Aktion gewirkt hat, ist unbekannt.";
   return "Server nicht erreichbar.";
+}
+
+// Längengrenzen zählen UTF-8-Bytes wie Mesa (str[..N]), nicht Zeichen.
+function checkLen(field, value, max) {
+  const n = new TextEncoder().encode(value).length;
+  if (n > max) throw new ApiError(400, "BadPayload", `\`${field}\` ist ${n} Bytes lang, erlaubt sind ${max}`);
 }
 
 function newRequestId() {
@@ -113,39 +130,56 @@ function newRequestId() {
 }
 
 // ---------- echte API ----------
-// Schreibende Aufrufe tragen eine Vorgangs-ID. Bei einem Netzwerkfehler wird genau einmal
-// mit derselben ID wiederholt – der Server liefert dann die gespeicherte Antwort.
+// Schreibende Aufrufe tragen eine Vorgangs-ID. Bei einem Netzwerkfehler (TypeError aus fetch)
+// wird ein Schreibaufruf genau einmal mit derselben ID wiederholt – der Server liefert dann die
+// gespeicherte Antwort. Lesende Aufrufe und Zeitüberschreitungen werden nicht wiederholt.
 async function http(method, path, body) {
+  const write = method !== "GET";
   const headers = { "Accept": "application/json" };
-  if (method !== "GET") headers["Idempotency-Key"] = newRequestId();
+  if (write) headers["Idempotency-Key"] = newRequestId();
   if (body !== undefined) headers["Content-Type"] = "application/json";
   for (let attempt = 0; ; attempt++) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      const text = await res.text();
-      const data = text ? JSON.parse(text) : null;
+      let res;
+      try {
+        res = await fetch(path, { method, headers, signal: abort.signal, body: body === undefined ? undefined : JSON.stringify(body) });
+      } catch (e) {
+        if (abort.signal.aborted) throw new TimeoutError();
+        if (e instanceof TypeError && write && attempt === 0) continue;
+        throw e;
+      }
+      let text;
+      try { text = await res.text(); } catch (e) { if (abort.signal.aborted) throw new TimeoutError(); throw e; }
+      let data = null;
+      if (text) {
+        try { data = JSON.parse(text); }
+        catch { throw new ApiError(res.status, "BadResponse", "Die Antwort von todo-web ist kein JSON."); }
+      }
       if (!res.ok) throw new ApiError(res.status, (data && data.error) || "Error", data && data.message);
       return data;
-    } catch (e) {
-      if (e instanceof ApiError || attempt >= 1) throw e;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
 const realApi = {
   lists: () => http("GET", "/api/lists"),
-  createList: (title) => http("POST", "/api/lists", { title }),
+  createList: (title) => { checkLen("title", title, 80); return http("POST", "/api/lists", { title }); },
   deleteList: (id) => http("DELETE", `/api/lists/${id}`),
   todos: (listId, filter) => http("GET", `/api/lists/${listId}/todos?filter=${filter}`),
-  addTodo: (listId, t) => http("POST", `/api/lists/${listId}/todos`, t),
+  addTodo: (listId, t) => { checkLen("title", t.title, 200); return http("POST", `/api/lists/${listId}/todos`, t); },
   setDone: (id, done) => http("PATCH", `/api/todos/${id}`, { done }),
-  rename: (id, title) => http("PATCH", `/api/todos/${id}`, { title }),
+  rename: (id, title) => { checkLen("title", title, 200); return http("PATCH", `/api/todos/${id}`, { title }); },
   deleteTodo: (id) => http("DELETE", `/api/todos/${id}`),
 };
 
 // ---------- Demo im Browser (gleiche Regeln wie todo.mesa) ----------
 function makeDemoApi() {
   let counter = 0n, lastTs = 0;
-  const id = () => String(BigInt.asUintN(64, (++counter) * 0x9E3779B97F4A7C15n)); // undurchsichtig wie auto
+  // undurchsichtig wie auto, als 16 Hexziffern wie die IDs von todo-web
+  const id = () => BigInt.asUintN(64, (++counter) * 0x9E3779B97F4A7C15n).toString(16).padStart(16, "0");
   const now = () => { lastTs = Math.max(Date.now(), lastTs + 1); return new Date(lastTs).toISOString(); };
   const lists = new Map(), todos = new Map();
   const fail = (status, code) => { throw new ApiError(status, code); };
@@ -157,6 +191,7 @@ function makeDemoApi() {
       return rows(all.map(l => ({ id: l.id, title: l.title })), 100);
     },
     async createList(title) {
+      checkLen("title", title, 80);
       if (title === "") fail(422, "EmptyTitle");
       if ([...lists.values()].some(l => l.title === title)) fail(409, "Conflict");
       const l = { id: id(), title, created: now() }; lists.set(l.id, l); return { id: l.id };
@@ -174,6 +209,7 @@ function makeDemoApi() {
       return rows(arr.map(todoRow), filter === "open" ? 500 : 100);
     },
     async addTodo(listId, t) {
+      checkLen("title", t.title, 200);
       if (!t.title) fail(422, "EmptyTitle");
       if (!lists.has(listId)) fail(404, "ListNotFound");
       const row = { id: id(), list_id: listId, title: t.title, done: false, priority: t.priority, due: t.due || null, created: now() };
@@ -181,6 +217,7 @@ function makeDemoApi() {
     },
     async setDone(todoId, done) { const t = todos.get(todoId) || fail(404, "NotFound"); t.done = done; return null; },
     async rename(todoId, title) {
+      checkLen("title", title, 200);
       if (title === "") fail(422, "EmptyTitle");
       const t = todos.get(todoId) || fail(404, "NotFound"); t.title = title; return null;
     },
