@@ -20,6 +20,10 @@ name = "bench-check"
 path = "src/bin/bench-check.rs"
 
 [[bin]]
+name = "bench-load"
+path = "src/bin/bench-load.rs"
+
+[[bin]]
 name = "bench-summary"
 path = "src/bin/bench-summary.rs"
 

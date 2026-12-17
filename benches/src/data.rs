@@ -91,7 +91,10 @@ impl Spec {
 
     /// The directory of the data set under `target/bench/`.
     pub fn default_dir(&self) -> PathBuf {
-        crate::repo_root().join("target/bench").join(self.name)
+        crate::repo_root()
+            .join("target")
+            .join("bench")
+            .join(self.name)
     }
 
     fn size_of(&self, list: usize) -> usize {
