@@ -35,7 +35,9 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) EXE=".exe"; WINDOWS=1 ;;
 esac
 mkdir -p "$OUT"
-OUT="$(cd "$OUT" && pwd)"
+# On Windows the form C:/..., so the comma-separated lists for
+# bench-summary reach it unchanged (Git Bash converts only single paths).
+OUT="$(cd "$OUT" && { pwd -W 2> /dev/null || pwd; })"
 cd "$ROOT"
 BIN="$ROOT/target/release"
 pgopt=()
