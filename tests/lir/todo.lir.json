@@ -1,0 +1,1034 @@
+{
+  "lir_version": 1,
+  "project": "todo",
+  "sources": [
+    "todo.mesa"
+  ],
+  "schema": {
+    "enums": [
+      {
+        "name": "Priority",
+        "variants": [
+          "low",
+          "normal",
+          "high"
+        ]
+      }
+    ],
+    "tables": [
+      {
+        "name": "lists",
+        "key": "id",
+        "fields": [
+          {
+            "name": "id",
+            "ty": {
+              "Id": "lists"
+            },
+            "reference": null
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 80
+            },
+            "reference": null
+          },
+          {
+            "name": "created",
+            "ty": "Timestamp",
+            "reference": null
+          }
+        ],
+        "indexes": [
+          {
+            "name": "by_title",
+            "fields": [
+              "title"
+            ],
+            "unique": true
+          }
+        ]
+      },
+      {
+        "name": "todos",
+        "key": "id",
+        "fields": [
+          {
+            "name": "id",
+            "ty": {
+              "Id": "todos"
+            },
+            "reference": null
+          },
+          {
+            "name": "list_id",
+            "ty": {
+              "Id": "lists"
+            },
+            "reference": "lists"
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 200
+            },
+            "reference": null
+          },
+          {
+            "name": "done",
+            "ty": "Bool",
+            "reference": null
+          },
+          {
+            "name": "priority",
+            "ty": {
+              "Enum": "Priority"
+            },
+            "reference": null
+          },
+          {
+            "name": "due",
+            "ty": {
+              "Opt": "Timestamp"
+            },
+            "reference": null
+          },
+          {
+            "name": "created",
+            "ty": "Timestamp",
+            "reference": null
+          }
+        ],
+        "indexes": [
+          {
+            "name": "by_list",
+            "fields": [
+              "list_id",
+              "done",
+              "created"
+            ],
+            "unique": false
+          }
+        ]
+      }
+    ],
+    "records": [
+      {
+        "name": "ListRow",
+        "fields": [
+          {
+            "name": "id",
+            "ty": {
+              "Id": "lists"
+            }
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 80
+            }
+          }
+        ]
+      },
+      {
+        "name": "TodoRow",
+        "fields": [
+          {
+            "name": "id",
+            "ty": {
+              "Id": "todos"
+            }
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 200
+            }
+          },
+          {
+            "name": "done",
+            "ty": "Bool"
+          },
+          {
+            "name": "priority",
+            "ty": {
+              "Enum": "Priority"
+            }
+          },
+          {
+            "name": "due",
+            "ty": {
+              "Opt": "Timestamp"
+            }
+          },
+          {
+            "name": "created",
+            "ty": "Timestamp"
+          }
+        ]
+      }
+    ]
+  },
+  "ops": [
+    {
+      "Query": {
+        "name": "all_lists",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 37,
+          "column": 1
+        },
+        "params": [],
+        "returns": {
+          "kind": "Seq",
+          "record": "ListRow"
+        },
+        "body": {
+          "Limit": {
+            "input": {
+              "Project": {
+                "input": {
+                  "IndexScan": {
+                    "table": "lists",
+                    "index": "by_title",
+                    "prefix": []
+                  }
+                },
+                "record": "ListRow",
+                "fields": [
+                  {
+                    "field": "id",
+                    "value": {
+                      "Col": "id"
+                    }
+                  },
+                  {
+                    "field": "title",
+                    "value": {
+                      "Col": "title"
+                    }
+                  }
+                ]
+              }
+            },
+            "n": 100
+          }
+        }
+      }
+    },
+    {
+      "Query": {
+        "name": "open_todos",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 43,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "list",
+            "ty": {
+              "Id": "lists"
+            }
+          }
+        ],
+        "returns": {
+          "kind": "Seq",
+          "record": "TodoRow"
+        },
+        "body": {
+          "Limit": {
+            "input": {
+              "Project": {
+                "input": {
+                  "IndexScan": {
+                    "table": "todos",
+                    "index": "by_list",
+                    "prefix": [
+                      {
+                        "field": "list_id",
+                        "value": {
+                          "Param": "list"
+                        }
+                      },
+                      {
+                        "field": "done",
+                        "value": {
+                          "Const": {
+                            "Bool": false
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "record": "TodoRow",
+                "fields": [
+                  {
+                    "field": "id",
+                    "value": {
+                      "Col": "id"
+                    }
+                  },
+                  {
+                    "field": "title",
+                    "value": {
+                      "Col": "title"
+                    }
+                  },
+                  {
+                    "field": "done",
+                    "value": {
+                      "Col": "done"
+                    }
+                  },
+                  {
+                    "field": "priority",
+                    "value": {
+                      "Col": "priority"
+                    }
+                  },
+                  {
+                    "field": "due",
+                    "value": {
+                      "Col": "due"
+                    }
+                  },
+                  {
+                    "field": "created",
+                    "value": {
+                      "Col": "created"
+                    }
+                  }
+                ]
+              }
+            },
+            "n": 500
+          }
+        }
+      }
+    },
+    {
+      "Query": {
+        "name": "done_todos",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 49,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "list",
+            "ty": {
+              "Id": "lists"
+            }
+          }
+        ],
+        "returns": {
+          "kind": "Seq",
+          "record": "TodoRow"
+        },
+        "body": {
+          "Limit": {
+            "input": {
+              "Project": {
+                "input": {
+                  "IndexScan": {
+                    "table": "todos",
+                    "index": "by_list",
+                    "prefix": [
+                      {
+                        "field": "list_id",
+                        "value": {
+                          "Param": "list"
+                        }
+                      },
+                      {
+                        "field": "done",
+                        "value": {
+                          "Const": {
+                            "Bool": true
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "record": "TodoRow",
+                "fields": [
+                  {
+                    "field": "id",
+                    "value": {
+                      "Col": "id"
+                    }
+                  },
+                  {
+                    "field": "title",
+                    "value": {
+                      "Col": "title"
+                    }
+                  },
+                  {
+                    "field": "done",
+                    "value": {
+                      "Col": "done"
+                    }
+                  },
+                  {
+                    "field": "priority",
+                    "value": {
+                      "Col": "priority"
+                    }
+                  },
+                  {
+                    "field": "due",
+                    "value": {
+                      "Col": "due"
+                    }
+                  },
+                  {
+                    "field": "created",
+                    "value": {
+                      "Col": "created"
+                    }
+                  }
+                ]
+              }
+            },
+            "n": 100
+          }
+        }
+      }
+    },
+    {
+      "Query": {
+        "name": "urgent_todos",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 55,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "list",
+            "ty": {
+              "Id": "lists"
+            }
+          }
+        ],
+        "returns": {
+          "kind": "Seq",
+          "record": "TodoRow"
+        },
+        "body": {
+          "Limit": {
+            "input": {
+              "Project": {
+                "input": {
+                  "Filter": {
+                    "input": {
+                      "IndexScan": {
+                        "table": "todos",
+                        "index": "by_list",
+                        "prefix": [
+                          {
+                            "field": "list_id",
+                            "value": {
+                              "Param": "list"
+                            }
+                          },
+                          {
+                            "field": "done",
+                            "value": {
+                              "Const": {
+                                "Bool": false
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "cond": {
+                      "Cmp": {
+                        "op": "Eq",
+                        "lhs": {
+                          "Col": "priority"
+                        },
+                        "rhs": {
+                          "Const": {
+                            "Enum": {
+                              "name": "Priority",
+                              "variant": "high"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "record": "TodoRow",
+                "fields": [
+                  {
+                    "field": "id",
+                    "value": {
+                      "Col": "id"
+                    }
+                  },
+                  {
+                    "field": "title",
+                    "value": {
+                      "Col": "title"
+                    }
+                  },
+                  {
+                    "field": "done",
+                    "value": {
+                      "Col": "done"
+                    }
+                  },
+                  {
+                    "field": "priority",
+                    "value": {
+                      "Col": "priority"
+                    }
+                  },
+                  {
+                    "field": "due",
+                    "value": {
+                      "Col": "due"
+                    }
+                  },
+                  {
+                    "field": "created",
+                    "value": {
+                      "Col": "created"
+                    }
+                  }
+                ]
+              }
+            },
+            "n": 100
+          }
+        }
+      }
+    },
+    {
+      "Query": {
+        "name": "get_todo",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 62,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "todo",
+            "ty": {
+              "Id": "todos"
+            }
+          }
+        ],
+        "returns": {
+          "kind": "Option",
+          "record": "TodoRow"
+        },
+        "body": {
+          "Project": {
+            "input": {
+              "Get": {
+                "table": "todos",
+                "key": {
+                  "Param": "todo"
+                }
+              }
+            },
+            "record": "TodoRow",
+            "fields": [
+              {
+                "field": "id",
+                "value": {
+                  "Col": "id"
+                }
+              },
+              {
+                "field": "title",
+                "value": {
+                  "Col": "title"
+                }
+              },
+              {
+                "field": "done",
+                "value": {
+                  "Col": "done"
+                }
+              },
+              {
+                "field": "priority",
+                "value": {
+                  "Col": "priority"
+                }
+              },
+              {
+                "field": "due",
+                "value": {
+                  "Col": "due"
+                }
+              },
+              {
+                "field": "created",
+                "value": {
+                  "Col": "created"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "Txn": {
+        "name": "create_list",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 67,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "title",
+            "ty": {
+              "Str": 80
+            }
+          }
+        ],
+        "returns": {
+          "Id": "lists"
+        },
+        "aborts": [
+          "EmptyTitle"
+        ],
+        "body": [
+          {
+            "AbortIf": {
+              "cond": {
+                "Cmp": {
+                  "op": "Eq",
+                  "lhs": {
+                    "Param": "title"
+                  },
+                  "rhs": {
+                    "Const": {
+                      "Str": ""
+                    }
+                  }
+                }
+              },
+              "abort": "EmptyTitle"
+            }
+          },
+          {
+            "Insert": {
+              "bind": "id",
+              "table": "lists",
+              "values": [
+                {
+                  "field": "title",
+                  "value": {
+                    "Param": "title"
+                  }
+                },
+                {
+                  "field": "created",
+                  "value": "Now"
+                }
+              ]
+            }
+          }
+        ],
+        "ret": {
+          "Var": "id"
+        }
+      }
+    },
+    {
+      "Txn": {
+        "name": "add_todo",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 73,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "list",
+            "ty": {
+              "Id": "lists"
+            }
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 200
+            }
+          },
+          {
+            "name": "priority",
+            "ty": {
+              "Enum": "Priority"
+            }
+          },
+          {
+            "name": "due",
+            "ty": {
+              "Opt": "Timestamp"
+            }
+          }
+        ],
+        "returns": {
+          "Id": "todos"
+        },
+        "aborts": [
+          "EmptyTitle",
+          "ListNotFound"
+        ],
+        "body": [
+          {
+            "AbortIf": {
+              "cond": {
+                "Cmp": {
+                  "op": "Eq",
+                  "lhs": {
+                    "Param": "title"
+                  },
+                  "rhs": {
+                    "Const": {
+                      "Str": ""
+                    }
+                  }
+                }
+              },
+              "abort": "EmptyTitle"
+            }
+          },
+          {
+            "Read": {
+              "bind": null,
+              "access": {
+                "Get": {
+                  "table": "lists",
+                  "key": {
+                    "Param": "list"
+                  }
+                }
+              },
+              "else_abort": "ListNotFound"
+            }
+          },
+          {
+            "Insert": {
+              "bind": "id",
+              "table": "todos",
+              "values": [
+                {
+                  "field": "list_id",
+                  "value": {
+                    "Param": "list"
+                  }
+                },
+                {
+                  "field": "title",
+                  "value": {
+                    "Param": "title"
+                  }
+                },
+                {
+                  "field": "done",
+                  "value": {
+                    "Const": {
+                      "Bool": false
+                    }
+                  }
+                },
+                {
+                  "field": "priority",
+                  "value": {
+                    "Param": "priority"
+                  }
+                },
+                {
+                  "field": "due",
+                  "value": {
+                    "Param": "due"
+                  }
+                },
+                {
+                  "field": "created",
+                  "value": "Now"
+                }
+              ]
+            }
+          }
+        ],
+        "ret": {
+          "Var": "id"
+        }
+      }
+    },
+    {
+      "Txn": {
+        "name": "set_done",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 82,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "todo",
+            "ty": {
+              "Id": "todos"
+            }
+          },
+          {
+            "name": "done",
+            "ty": "Bool"
+          }
+        ],
+        "returns": null,
+        "aborts": [
+          "NotFound"
+        ],
+        "body": [
+          {
+            "Read": {
+              "bind": null,
+              "access": {
+                "Get": {
+                  "table": "todos",
+                  "key": {
+                    "Param": "todo"
+                  }
+                }
+              },
+              "else_abort": "NotFound"
+            }
+          },
+          {
+            "Update": {
+              "table": "todos",
+              "key": {
+                "Param": "todo"
+              },
+              "set": [
+                {
+                  "field": "done",
+                  "value": {
+                    "Param": "done"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "ret": null
+      }
+    },
+    {
+      "Txn": {
+        "name": "rename_todo",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 87,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "todo",
+            "ty": {
+              "Id": "todos"
+            }
+          },
+          {
+            "name": "title",
+            "ty": {
+              "Str": 200
+            }
+          }
+        ],
+        "returns": null,
+        "aborts": [
+          "EmptyTitle",
+          "NotFound"
+        ],
+        "body": [
+          {
+            "AbortIf": {
+              "cond": {
+                "Cmp": {
+                  "op": "Eq",
+                  "lhs": {
+                    "Param": "title"
+                  },
+                  "rhs": {
+                    "Const": {
+                      "Str": ""
+                    }
+                  }
+                }
+              },
+              "abort": "EmptyTitle"
+            }
+          },
+          {
+            "Read": {
+              "bind": null,
+              "access": {
+                "Get": {
+                  "table": "todos",
+                  "key": {
+                    "Param": "todo"
+                  }
+                }
+              },
+              "else_abort": "NotFound"
+            }
+          },
+          {
+            "Update": {
+              "table": "todos",
+              "key": {
+                "Param": "todo"
+              },
+              "set": [
+                {
+                  "field": "title",
+                  "value": {
+                    "Param": "title"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "ret": null
+      }
+    },
+    {
+      "Txn": {
+        "name": "delete_todo",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 93,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "todo",
+            "ty": {
+              "Id": "todos"
+            }
+          }
+        ],
+        "returns": null,
+        "aborts": [
+          "NotFound"
+        ],
+        "body": [
+          {
+            "Read": {
+              "bind": null,
+              "access": {
+                "Get": {
+                  "table": "todos",
+                  "key": {
+                    "Param": "todo"
+                  }
+                }
+              },
+              "else_abort": "NotFound"
+            }
+          },
+          {
+            "Delete": {
+              "table": "todos",
+              "key": {
+                "Param": "todo"
+              }
+            }
+          }
+        ],
+        "ret": null
+      }
+    },
+    {
+      "Txn": {
+        "name": "delete_list",
+        "origin": {
+          "file": "todo.mesa",
+          "line": 98,
+          "column": 1
+        },
+        "params": [
+          {
+            "name": "list",
+            "ty": {
+              "Id": "lists"
+            }
+          }
+        ],
+        "returns": null,
+        "aborts": [
+          "NotFound",
+          "NotEmpty"
+        ],
+        "body": [
+          {
+            "Read": {
+              "bind": null,
+              "access": {
+                "Get": {
+                  "table": "lists",
+                  "key": {
+                    "Param": "list"
+                  }
+                }
+              },
+              "else_abort": "NotFound"
+            }
+          },
+          {
+            "AbortIf": {
+              "cond": {
+                "Exists": {
+                  "IndexScan": {
+                    "table": "todos",
+                    "index": "by_list",
+                    "prefix": [
+                      {
+                        "field": "list_id",
+                        "value": {
+                          "Param": "list"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "abort": "NotEmpty"
+            }
+          },
+          {
+            "Delete": {
+              "table": "lists",
+              "key": {
+                "Param": "list"
+              }
+            }
+          }
+        ],
+        "ret": null
+      }
+    }
+  ]
+}

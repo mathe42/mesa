@@ -1,8 +1,10 @@
 //! Name resolution, type checking and diagnostics for Mesa.
 //!
 //! Implements the rules of section 3.5 of the MVP concept. The diagnostic
-//! codes are listed in `spec/diagnostics.md`.
+//! codes are listed in `spec/diagnostics.md`. A checked program is lowered
+//! to L-IR with [`lower`].
 
+mod lower;
 mod ops;
 mod schema;
 pub mod types;
@@ -10,6 +12,7 @@ pub mod types;
 use mesa_syntax::Diagnostic;
 use mesa_syntax::ast::{self, Item};
 
+pub use lower::{Source, lower};
 pub use types::*;
 
 /// A program that passed all checks.

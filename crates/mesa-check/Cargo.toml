@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 mesa-syntax.workspace = true
+mesa-ir.workspace = true
 
 [lints]
 workspace = true
