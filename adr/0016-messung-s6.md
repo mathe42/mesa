@@ -99,6 +99,10 @@ Zurückhaltende Lösungen, die auf Bestätigung warten:
 - **B6 – Schlüsseltabellen für `pgbench`:** `pgbench` kann die 64-Bit-IDs nicht selbst erzeugen. In PostgreSQL nummerieren die Tabellen `bench_keys_todo`, `bench_keys_small` und `bench_keys_large` die Schlüssel. Die Skripte holen den Schlüssel per Unterabfrage. Dieselben Anweisungen laufen in `bench-load` auch mit dem Rust-Client (`postgres_keyed`). So vergleicht die Gegenprobe libpq und den Rust-Client mit genau derselben SQL.
 - **B7 – Server im Rauchtest:** `cargo test` in `benches/` nimmt `todo-server` aus dem Profil des Tests (`target/debug` nach `cargo test` in der Wurzel). Die Messung nimmt `target/release`.
 
+- **B8 – Umgebung im Container:** Das Image baut auf `postgres:19-trixie` auf (PostgreSQL 19.0) mit Rust 1.98.1 über rustup, wie unter Windows. Der Container bekommt `--shm-size=1g`, weil PostgreSQL gemeinsamen Speicher nutzt und Dockers Vorgabe 64 MiB ist. Gemessen wird der eingecheckte Stand (`HEAD`), geklont in das Volume `mesa-bench`.
+- **B9 – Beobachtungen aus den Probeläufen** (kleiner Datensatz, Zeiten unter 1 s, keine Messung): Ein Aufruf über einen Unix-Socket dauert in der WSL2-VM mehrfach so lange wie über AF_UNIX unter Windows. Das trifft Mesa über den Socket und PostgreSQL gleichermaßen und verschiebt das Verhältnis zugunsten der Systeme im selben Prozess; der Bericht muss es als Einschränkung nennen. SQLite braucht unter Windows für jede Anweisung eine Lesetransaktion mit Dateisperren; das kostet dort einige Mikrosekunden mehr als unter Linux (mit `journal_mode = DELETE` noch mehr). Die Einstellungen bleiben wie freigegeben.
+- **B10 – Plan von PostgreSQL auf dem kleinen Datensatz:** Auf 712 Zeilen wählt PostgreSQL für `open_todos` einen sequenziellen Scan mit Sortierung statt des Index. Das ist für die Gleichheitsprüfung in der CI belanglos; für die Messung auf dem vollen Datensatz steht der Plan im Bericht (`check.txt`).
+
 ## Folgen
 
 - Die Zahlen gelten für diesen Laptop, diesen kleinen Datensatz im Arbeitsspeicher und eine VM. Sie sagen nichts über die Hypothese des Bauplans für Phase 2 mit Tafel-Abfragen; der Bericht hält das fest.
