@@ -179,3 +179,36 @@ fn new_request_ids_are_uuid_v7_and_distinct() {
         "the time of creation in the first 48 bits"
     );
 }
+
+#[test]
+fn request_id_from_text() {
+    let id: RequestId = "AB000000-0000-0000-0000-000000000001".parse().unwrap();
+    assert_eq!(id.to_string(), "ab000000-0000-0000-0000-000000000001");
+    for bad in [
+        "",
+        "ab000000-0000-0000-0000-00000000000",
+        "ab000000-0000-0000-0000-0000000000011",
+        "ab0000000000-0000-0000-000000000001",
+        "ab000000-0000-0000-0000_000000000001",
+        "gb000000-0000-0000-0000-000000000001",
+        "+b000000-0000-0000-0000-000000000001",
+        "ä00000-0000-0000-0000-000000000001",
+    ] {
+        assert!(bad.parse::<RequestId>().is_err(), "{bad}");
+    }
+    let nil = "00000000-0000-0000-0000-000000000000".parse::<RequestId>();
+    assert!(nil.unwrap_err().contains("Abfragen"));
+}
+
+proptest! {
+    #[test]
+    fn request_id_text_round_trip(b in any::<[u8; 16]>()) {
+        let id = RequestId(b);
+        let parsed = id.to_string().parse::<RequestId>();
+        if id.is_none() {
+            prop_assert!(parsed.is_err());
+        } else {
+            prop_assert_eq!(parsed.unwrap(), id);
+        }
+    }
+}

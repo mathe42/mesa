@@ -91,6 +91,44 @@ impl fmt::Display for RequestId {
     }
 }
 
+/// Reads the text form of [`fmt::Display`]: 32 hex digits in UUID layout
+/// `8-4-4-4-12`, upper or lower case. All zeros is refused: it is the
+/// request ID of a query, never one of a transaction.
+impl std::str::FromStr for RequestId {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<RequestId, String> {
+        let bad =
+            || format!("`{s}` ist keine Vorgangs-ID wie 0190c2a4-7b1e-7c3d-8e5f-0123456789ab");
+        let b = s.as_bytes();
+        if b.len() != 36 {
+            return Err(bad());
+        }
+        let mut out = [0u8; 16];
+        let mut digits = Vec::with_capacity(32);
+        for (i, &c) in b.iter().enumerate() {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                if c != b'-' {
+                    return Err(bad());
+                }
+                continue;
+            }
+            digits.push(char::from(c).to_digit(16).ok_or_else(bad)? as u8);
+        }
+        for (i, pair) in digits.chunks(2).enumerate() {
+            out[i] = pair[0] << 4 | pair[1];
+        }
+        let id = RequestId(out);
+        if id.is_none() {
+            return Err(
+                "die Vorgangs-ID 00000000-0000-0000-0000-000000000000 ist Abfragen vorbehalten"
+                    .into(),
+            );
+        }
+        Ok(id)
+    }
+}
+
 /// A request header. Flags and session ID are reserved and have no field:
 /// they are always written as 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
