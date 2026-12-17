@@ -1,0 +1,9 @@
+error[M1006]: `map` steht an falscher Stelle
+   --> m1006-reihenfolge.mesa:30:8
+   |
+30 |     |> map { id, title }
+   |        ^^^ hier
+   |
+   = hinweis: die Reihenfolge ist `<Zugriff> |> filter |> map |> limit`, jeder Teil höchstens einmal
+
+mesa check: 1 Fehler in m1006-reihenfolge

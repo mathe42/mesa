@@ -1,0 +1,9 @@
+error[M2304]: zum Verweis `list_id` fehlt ein Index, der mit diesem Feld beginnt
+  --> m2304-ref-index.mesa:9:22
+  |
+9 |   list_id: Id<lists> ref lists.id
+  |                      ^^^^^^^^^^^^ kein passender Index
+  |
+  = hinweis: lege einen Index an, etwa `index by_list_id(list_id)`; ohne ihn ließe sich beim Löschen in `lists` nicht prüfen, ob noch verwiesen wird
+
+mesa check: 1 Fehler in m2304-ref-index

@@ -1,0 +1,23 @@
+error[M2008]: `title` ist ein Feld von `todos` und ein Parameter
+   --> m2008-mehrdeutig.mesa:29:15
+   |
+27 | query by_title(list: Id<lists>, title: str[..200]) -> Seq<TodoRow> {
+   |                                 ----- Parameter
+28 |   todos.by_list(list_id = list)
+29 |     |> filter title == title
+   |               ^^^^^ mehrdeutig
+   |
+   = hinweis: benenne den Parameter um
+
+error[M2008]: `title` ist ein Feld von `todos` und ein Parameter
+   --> m2008-mehrdeutig.mesa:29:24
+   |
+27 | query by_title(list: Id<lists>, title: str[..200]) -> Seq<TodoRow> {
+   |                                 ----- Parameter
+28 |   todos.by_list(list_id = list)
+29 |     |> filter title == title
+   |                        ^^^^^ mehrdeutig
+   |
+   = hinweis: benenne den Parameter um
+
+mesa check: 2 Fehler in m2008-mehrdeutig

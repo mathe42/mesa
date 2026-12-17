@@ -1,0 +1,5 @@
+// Syntax: Feld braucht einen Doppelpunkt
+
+table lists {
+  id u64 key
+}

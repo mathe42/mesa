@@ -1,0 +1,9 @@
+error[M2004]: `todos` hat kein Feld `name`
+   --> m2004-feld.mesa:28:24
+   |
+28 |   todos.update(todo) { name: title }
+   |                        ^^^^ unbekanntes Feld
+   |
+   = hinweis: prüfe die Schreibweise; die Felder stehen in `table todos`
+
+mesa check: 1 Fehler in m2004-feld

@@ -1,0 +1,9 @@
+error[M2109]: `limit` ist bei `get` nicht erlaubt
+   --> m2109-limit.mesa:30:8
+   |
+30 |     |> limit 1
+   |        ^^^^^^^ `get` liefert höchstens eine Zeile
+   |
+   = hinweis: entferne `limit`
+
+mesa check: 1 Fehler in m2109-limit

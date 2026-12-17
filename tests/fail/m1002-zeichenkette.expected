@@ -1,0 +1,9 @@
+error[M1002]: Zeichenkette ist nicht abgeschlossen
+   --> m1002-zeichenkette.mesa:28:15
+   |
+28 |   if title == "offen { abort EmptyTitle }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^ hier fehlt das schließende `"`
+   |
+   = hinweis: eine Zeichenkette endet mit `"` in derselben Zeile
+
+mesa check: 1 Fehler in m1002-zeichenkette

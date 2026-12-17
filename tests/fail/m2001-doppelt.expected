@@ -1,0 +1,11 @@
+error[M2001]: `title` ist doppelt vergeben
+  --> m2001-doppelt.mesa:6:3
+  |
+5 |   title: str[..80]
+  |   ----- zuerst hier vergeben
+6 |   title: str[..120]
+  |   ^^^^^ zweite Vergabe
+  |
+  = hinweis: jeder Name darf hier nur einmal vorkommen
+
+mesa check: 1 Fehler in m2001-doppelt

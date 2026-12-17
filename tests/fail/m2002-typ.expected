@@ -1,0 +1,9 @@
+error[M2002]: unbekannter Typ `string`
+  --> m2002-typ.mesa:5:10
+  |
+5 |   title: string
+  |          ^^^^^^ kein Typ dieses Namens
+  |
+  = hinweis: eingebaut sind `bool`, `i64`, `u64`, `str[..N]`, `timestamp` und `Id<T>`; eigene Typen entstehen mit `enum` oder `record`
+
+mesa check: 1 Fehler in m2002-typ

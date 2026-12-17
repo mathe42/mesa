@@ -1,0 +1,11 @@
+// 3.2: ref zeigt auf den Schlüssel der Zieltabelle, das Feld hat Id<Ziel>
+
+table lists {
+  id: u64 key
+}
+
+table todos {
+  id:      u64 key
+  list_id: u64 ref lists.id
+  index by_list(list_id)
+}

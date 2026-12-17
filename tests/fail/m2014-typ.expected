@@ -1,0 +1,9 @@
+error[M2014]: `lists` ist eine Tabelle, kein Typ
+  --> m2014-typ.mesa:9:9
+  |
+9 |   list: lists
+  |         ^^^^^ hier wird ein Werttyp erwartet
+  |
+  = hinweis: für einen Verweis auf eine Zeile schreibe `Id<lists>`
+
+mesa check: 1 Fehler in m2014-typ

@@ -1,0 +1,6 @@
+// Syntax: reservierte Wörter sind keine Namen (ctx ist für Sitzungen vorgesehen)
+
+table lists {
+  id:  u64 key
+  ctx: u64
+}

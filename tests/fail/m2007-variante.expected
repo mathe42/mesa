@@ -1,0 +1,9 @@
+error[M2007]: `Priority` hat keine Variante `urgent`
+   --> m2007-variante.mesa:29:27
+   |
+29 |     |> filter priority == "urgent"
+   |                           ^^^^^^^^ unbekannte Variante
+   |
+   = hinweis: Varianten von `Priority`: `low`, `normal`, `high`
+
+mesa check: 1 Fehler in m2007-variante

@@ -1,0 +1,9 @@
+error[M1003]: Zahl ist größer als 2^64 - 1
+  --> m1003-zahl.mesa:5:16
+  |
+5 |   title: str[..99999999999999999999]
+  |                ^^^^^^^^^^^^^^^^^^^^ passt in keinen Zahlentyp
+  |
+  = hinweis: Zahlen in Mesa sind höchstens `u64`
+
+mesa check: 1 Fehler in m1003-zahl

@@ -1,0 +1,9 @@
+error[M2303]: das optionale Feld `due` kann nicht im Index stehen
+  --> m2303-optional.mesa:6:16
+  |
+6 |   index by_due(due)
+  |                ^^^ `due` hat den Typ `timestamp?`
+  |
+  = hinweis: Indexfelder sind Teil eines Schlüssels und dürfen nicht optional sein
+
+mesa check: 1 Fehler in m2303-optional

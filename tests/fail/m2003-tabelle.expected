@@ -1,0 +1,9 @@
+error[M2003]: unbekannte Tabelle `todo`
+   --> m2003-tabelle.mesa:28:3
+   |
+28 |   todo.get(todo)
+   |   ^^^^ keine Tabelle dieses Namens
+   |
+   = hinweis: prüfe die Schreibweise oder lege die Tabelle mit `table` an
+
+mesa check: 1 Fehler in m2003-tabelle

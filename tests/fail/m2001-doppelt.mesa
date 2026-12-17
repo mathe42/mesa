@@ -1,0 +1,7 @@
+// 3.5 Namen: jeder Name nur einmal
+
+table lists {
+  id:    u64 key
+  title: str[..80]
+  title: str[..120]
+}

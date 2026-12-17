@@ -1,0 +1,6 @@
+// Lexik: nur ASCII außerhalb von Zeichenketten
+
+table lists {
+  id:    u64 key
+  größe: u64
+}

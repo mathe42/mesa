@@ -1,0 +1,10 @@
+// 3.1 Typen: eine Tabelle ist kein Werttyp
+
+table lists {
+  id: u64 key
+}
+
+table todos {
+  id:   u64 key
+  list: lists
+}

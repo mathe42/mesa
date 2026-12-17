@@ -1,0 +1,9 @@
+error[M2201]: `insert` in `todos` setzt nicht alle Felder
+   --> m2201-insert.mesa:28:25
+   |
+28 |   let id = todos.insert { id: auto, list_id: list, title, done: false }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ es fehlen `priority`, `due`, `created`
+   |
+   = hinweis: `insert` gibt jedem Feld einen Wert, dem Schlüssel `auto`
+
+mesa check: 1 Fehler in m2201-insert

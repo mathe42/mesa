@@ -1,0 +1,12 @@
+// 3.5: jedes ref hat einen passenden Index
+
+table lists {
+  id: u64 key
+}
+
+table todos {
+  id:      u64       key
+  list_id: Id<lists> ref lists.id
+  done:    bool
+  index by_done(done, list_id)
+}

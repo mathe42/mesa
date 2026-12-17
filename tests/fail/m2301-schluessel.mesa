@@ -1,0 +1,5 @@
+// 3.2: jede Tabelle hat genau ein Schlüsselfeld
+
+table lists {
+  title: str[..80]
+}

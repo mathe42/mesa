@@ -1,0 +1,9 @@
+error[M2011]: die Zeichenkette ist 83 Bytes lang, erlaubt sind höchstens 80
+   --> m2011-literal.mesa:28:15
+   |
+28 |   if title == "Eine Liste mit einem Namen, der deutlich länger ist als achtzig Bytes erlaubt sind" { abort TooLong }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ länger als `str[..80]`
+   |
+   = hinweis: kürze den Text oder erhöhe die Grenze des Felds
+
+mesa check: 1 Fehler in m2011-literal

@@ -1,0 +1,9 @@
+error[M2005]: unbekannter Name `liste`
+   --> m2005-name.mesa:28:27
+   |
+28 |   todos.by_list(list_id = liste)
+   |                           ^^^^^ nicht definiert
+   |
+   = hinweis: erlaubt sind die Parameter der Abfrage
+
+mesa check: 1 Fehler in m2005-name

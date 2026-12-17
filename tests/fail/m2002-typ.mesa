@@ -1,0 +1,6 @@
+// 3.5 Namen: Typen müssen existieren
+
+table lists {
+  id:    u64 key
+  title: string
+}

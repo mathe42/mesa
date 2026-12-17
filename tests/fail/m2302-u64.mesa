@@ -1,0 +1,6 @@
+// 3.2: das Schlüsselfeld hat den Typ u64
+
+table lists {
+  id:    str[..20] key
+  title: str[..80]
+}

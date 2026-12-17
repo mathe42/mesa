@@ -1,0 +1,9 @@
+error[M2302]: das Schlüsselfeld hat den Typ `str[..20]`, erlaubt ist nur `u64`
+  --> m2302-u64.mesa:4:10
+  |
+4 |   id:    str[..20] key
+  |          ^^^^^^^^^ kein `u64`
+  |
+  = hinweis: Schlüssel sind immer `u64` und werden mit `auto` vergeben; als Wert haben sie den Typ `Id<…>`
+
+mesa check: 1 Fehler in m2302-u64

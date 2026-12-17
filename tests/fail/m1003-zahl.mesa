@@ -1,0 +1,6 @@
+// Lexik: Zahlen passen in u64
+
+table lists {
+  id:    u64 key
+  title: str[..99999999999999999999]
+}

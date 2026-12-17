@@ -1,0 +1,29 @@
+// 3.5 Typen: str[..N] passt nur in eine mindestens so große Grenze
+
+enum Priority { low, normal, high }
+
+table lists {
+  id:    u64        key
+  title: str[..80]
+  index by_title(title) unique
+}
+
+table todos {
+  id:       u64        key
+  list_id:  Id<lists>  ref lists.id
+  title:    str[..200]
+  done:     bool
+  priority: Priority
+  due:      timestamp?
+  created:  timestamp
+  index by_list(list_id, done, created)
+}
+
+record TodoRow {
+  id:    Id<todos>
+  title: str[..200]
+}
+
+txn rename_todo(todo: Id<todos>, title: str[..300]) {
+  todos.update(todo) { title }
+}

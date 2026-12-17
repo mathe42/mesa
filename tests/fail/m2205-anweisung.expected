@@ -1,0 +1,9 @@
+error[M2205]: `get` in `let` braucht `else abort <Name>`
+   --> m2205-anweisung.mesa:28:11
+   |
+28 |   let _ = todos.get(todo)
+   |           ^^^^^^^^^^^^^^^ was passiert, wenn die Zeile fehlt?
+   |
+   = hinweis: schreibe `let x = T.get(id) else abort NotFound`
+
+mesa check: 1 Fehler in m2205-anweisung

@@ -1,0 +1,9 @@
+error[M2104]: Indexzugriff nennt kein Präfix von todos.by_list(list_id, done, created)
+   --> m2104-praefix.mesa:28:3
+   |
+28 |   todos.by_list(done = false)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `done` steht an zweiter Stelle, `list_id` fehlt
+   |
+   = hinweis: gib zuerst `list_id = …` an oder lege einen Index an, der mit `done` beginnt
+
+mesa check: 1 Fehler in m2104-praefix

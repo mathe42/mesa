@@ -1,0 +1,9 @@
+error[M2107]: optionale Felder sind in `filter` nicht erlaubt
+   --> m2107-optional.mesa:29:15
+   |
+29 |     |> filter due <= until
+   |               ^^^ hat den Typ `timestamp?`
+   |
+   = hinweis: im MVP vergleicht `filter` nur Pflichtfelder
+
+mesa check: 1 Fehler in m2107-optional

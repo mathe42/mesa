@@ -1,0 +1,9 @@
+error[M2204]: der Schlüssel wird beim Einfügen mit `auto` vergeben
+   --> m2204-auto.mesa:28:28
+   |
+28 |   let new = lists.insert { id, title }
+   |                            ^^ hier muss `auto` stehen
+   |
+   = hinweis: schreibe `id: auto`
+
+mesa check: 1 Fehler in m2204-auto

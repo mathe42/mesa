@@ -1,0 +1,9 @@
+error[M2305]: das Feld `list_id` hat den Typ `u64`, ein Verweis auf `lists` braucht `Id<lists>`
+  --> m2305-ref-ziel.mesa:9:12
+  |
+9 |   list_id: u64 ref lists.id
+  |            ^^^ erwartet `Id<lists>`
+  |
+  = hinweis: deklariere das Feld als `list_id: Id<lists> ref lists.id`
+
+mesa check: 1 Fehler in m2305-ref-ziel

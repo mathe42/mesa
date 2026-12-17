@@ -1,0 +1,9 @@
+error[M2206]: die Transaktion `create_list` gibt nichts zurück
+   --> m2206-rueckgabe.mesa:27:38
+   |
+27 | txn create_list(title: str[..80]) -> Id<lists> {
+   |                                      ^^^^^^^^^ Rückgabetyp ohne `return`
+   |
+   = hinweis: beende die Transaktion mit `return <Wert>` oder entferne den Rückgabetyp
+
+mesa check: 1 Fehler in m2206-rueckgabe

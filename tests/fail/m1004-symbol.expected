@@ -1,0 +1,9 @@
+error[M1004]: erwartet `:`, gefunden Name `u64`
+  --> m1004-symbol.mesa:4:6
+  |
+4 |   id u64 key
+  |      ^^^ hier wird `:` erwartet
+  |
+  = hinweis: die erlaubte Schreibweise steht in spec/grammar.ebnf
+
+mesa check: 1 Fehler in m1004-symbol

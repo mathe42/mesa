@@ -1,0 +1,9 @@
+error[M1005]: `ctx` ist reserviert und kann kein Name sein
+  --> m1005-reserviert.mesa:5:3
+  |
+5 |   ctx: u64
+  |   ^^^ hier wird ein Feldname, `index` oder `}` erwartet
+  |
+  = hinweis: `ctx` ist für den Sitzungskontext vorgesehen; wähle einen anderen Namen
+
+mesa check: 1 Fehler in m1005-reserviert

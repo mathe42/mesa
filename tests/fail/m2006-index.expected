@@ -1,0 +1,9 @@
+error[M2006]: `todos` hat keinen Index `by_owner`
+   --> m2006-index.mesa:28:9
+   |
+28 |   todos.by_owner(list_id = list)
+   |         ^^^^^^^^ unbekannter Index
+   |
+   = hinweis: Indizes von `todos`: `by_list`
+
+mesa check: 1 Fehler in m2006-index

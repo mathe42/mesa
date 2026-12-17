@@ -1,0 +1,9 @@
+error[M2110]: ein Vergleich in `filter` braucht genau ein Feld der Zeile
+   --> m2110-filter.mesa:29:31
+   |
+29 |     |> filter title == "x" or done == done
+   |                               ^^^^^^^^^^^^ kein Vergleich zwischen Feld und Wert
+   |
+   = hinweis: vergleiche ein Feld mit einem Parameter oder Literal, etwa `done == false`
+
+mesa check: 1 Fehler in m2110-filter

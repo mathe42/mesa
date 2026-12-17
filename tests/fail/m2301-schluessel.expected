@@ -1,0 +1,9 @@
+error[M2301]: Tabelle `lists` hat kein Schlüsselfeld
+  --> m2301-schluessel.mesa:3:7
+  |
+3 | table lists {
+  |       ^^^^^ ohne Schlüsselfeld
+  |
+  = hinweis: füge ein Feld `id: u64 key` hinzu
+
+mesa check: 1 Fehler in m2301-schluessel

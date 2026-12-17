@@ -1,0 +1,9 @@
+error[M2203]: `abort` ohne Namen
+   --> m2203-abort.mesa:28:32
+   |
+28 |   let _ = todos.get(todo) else abort
+   |                                ^^^^^ Name fehlt
+   |
+   = hinweis: gib dem Abbruch einen Namen, etwa `abort NotFound`; er wird zur Variante des Fehlertyps
+
+mesa check: 1 Fehler in m2203-abort

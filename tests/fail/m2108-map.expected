@@ -1,0 +1,9 @@
+error[M2108]: `map` wählt das Feld `title` von `TodoRow` nicht aus
+   --> m2108-map.mesa:29:8
+   |
+29 |     |> map { id }
+   |        ^^^^^^^^^^ `title` fehlt
+   |
+   = hinweis: `map` wählt genau die Felder von `TodoRow` aus `todos` aus
+
+mesa check: 1 Fehler in m2108-map

@@ -1,0 +1,11 @@
+error[M2103]: die Abfrage gibt `Seq<…>` zurück, der Zugriff liefert `Option<…>`
+   --> m2103-rueckgabe.mesa:27:36
+   |
+27 | query get_todo(todo: Id<todos>) -> Seq<TodoRow> {
+   |                                    ^^^^^^^^^^^^ hier müsste `Option<…>` stehen
+28 |   todos.get(todo)
+   |   --------------- `get` liefert höchstens eine Zeile
+   |
+   = hinweis: `get` liefert `Option<R>`, ein Indexzugriff `Seq<R>`
+
+mesa check: 1 Fehler in m2103-rueckgabe

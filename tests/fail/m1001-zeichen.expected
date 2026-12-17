@@ -1,0 +1,9 @@
+error[M1001]: unerwartetes Zeichen `ö`
+  --> m1001-zeichen.mesa:5:5
+  |
+5 |   größe: u64
+  |     ^ dieses Zeichen gehört nicht zur Sprache
+  |
+  = hinweis: außerhalb von Zeichenketten und Kommentaren sind nur ASCII-Namen, Zahlen und die Symbole aus spec/grammar.ebnf erlaubt
+
+mesa check: 1 Fehler in m1001-zeichen

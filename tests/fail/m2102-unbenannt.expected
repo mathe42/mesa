@@ -1,0 +1,9 @@
+error[M2102]: ein Indexzugriff braucht benannte Argumente
+   --> m2102-unbenannt.mesa:28:17
+   |
+28 |   todos.by_list(list, false)
+   |                 ^^^^ ohne Feldnamen
+   |
+   = hinweis: schreibe `list_id = …`
+
+mesa check: 1 Fehler in m2102-unbenannt

@@ -1,0 +1,9 @@
+error[M2101]: `get` greift nur über den Schlüssel zu
+   --> m2101-get.mesa:28:13
+   |
+28 |   todos.get(title = title)
+   |             ^^^^^^^^^^^^^ benanntes Feld
+   |
+   = hinweis: schreibe `todos.get(id)`; für andere Felder lege einen Index an und nutze `todos.<index>(feld = …)`
+
+mesa check: 1 Fehler in m2101-get

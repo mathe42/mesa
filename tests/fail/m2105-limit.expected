@@ -1,0 +1,9 @@
+error[M2105]: die Abfrage `open_todos` liefert `Seq<…>` ohne `limit`
+   --> m2105-limit.mesa:28:3
+   |
+28 |   todos.by_list(list_id = list, done = false)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ohne Obergrenze
+   |
+   = hinweis: hänge `|> limit <Zahl>` an; längere Ergebnisse werden abgeschnitten und als `truncated` markiert
+
+mesa check: 1 Fehler in m2105-limit

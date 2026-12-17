@@ -1,0 +1,9 @@
+error[M2106]: die Abfrage `drop_todo` schreibt mit `delete`
+   --> m2106-schreiben.mesa:28:9
+   |
+28 |   todos.delete(todo)
+   |         ^^^^^^ Schreibzugriff
+   |
+   = hinweis: Abfragen lesen nur; Änderungen gehören in eine `txn`
+
+mesa check: 1 Fehler in m2106-schreiben

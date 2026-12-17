@@ -1,0 +1,7 @@
+// 3.5: kein Schlüsselfeld ist optional (auch nicht in einem Index)
+
+table todos {
+  id:  u64 key
+  due: timestamp?
+  index by_due(due)
+}

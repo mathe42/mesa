@@ -1,0 +1,9 @@
+error[M1007]: `return` muss die letzte Anweisung sein
+   --> m1007-return.mesa:30:3
+   |
+30 |   lists.delete(id)
+   |   ^^^^^ nach `return` folgt noch etwas
+   |
+   = hinweis: schreibe `return` ans Ende der Transaktion
+
+mesa check: 1 Fehler in m1007-return
