@@ -76,4 +76,24 @@ fn build_todo_and_run_the_differential_test() {
         .join(format!("todo-server{}", std::env::consts::EXE_SUFFIX));
     assert!(exe.is_file(), "{} fehlt", exe.display());
     check_snapshot(&root);
+
+    // The differential test, in its own workspace next to the generat.
+    // Run from its directory: cargo reads `.cargo/config.toml` (the
+    // shared target directory) from the working directory.
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .arg("test")
+        .current_dir(root.join("tests/diff"))
+        .output()
+        .expect("cargo runs");
+    assert!(
+        out.status.success(),
+        "tests/diff ist gescheitert:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in stdout.lines().filter(|l| l.starts_with("test result")) {
+        eprintln!("tests/diff: {line}");
+    }
 }

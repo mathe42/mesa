@@ -1,0 +1,39 @@
+# The differential test of S4 (ADR 0014, No. 8; U11): the generated TODO
+# server and client against the reference interpreter. Its own workspace,
+# because it depends on the generated crates under target/mesa/todo, which
+# exist only after `mesa build examples/todo`. The test
+# `build_todo_and_run_the_differential_test` in mesa-cli runs both.
+[package]
+name = "mesa-diff"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "fixed-clock-server"
+path = "src/bin/fixed-clock-server.rs"
+
+[dependencies]
+todo-server = { path = "../../target/mesa/todo/server" }
+todo-client = { path = "../../target/mesa/todo/client" }
+mesa-runtime = { path = "../../crates/mesa-runtime" }
+mesa-client = { path = "../../crates/mesa-client" }
+mesa-clock = { path = "../../crates/mesa-clock" }
+mesa-codec = { path = "../../crates/mesa-codec" }
+mesa-ir = { path = "../../crates/mesa-ir" }
+mesa-ref = { path = "../../crates/mesa-ref" }
+mesa-proto = { path = "../../crates/mesa-proto" }
+proptest = "1.12"
+tempfile = "3"
+
+[dev-dependencies]
+serde_json = "1"
+
+# Reads the import table of todo-server.exe: no dynamic C runtime.
+[target.'cfg(windows)'.dev-dependencies]
+object = { version = "0.41", default-features = false, features = ["read_core", "pe", "std"] }
+
+[lints.rust]
+unsafe_code = "forbid"

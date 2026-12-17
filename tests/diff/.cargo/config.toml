@@ -1,0 +1,3 @@
+[build]
+# The target directory of the Mesa workspace (ADR 0014, No. 7).
+target-dir = "../../target"
