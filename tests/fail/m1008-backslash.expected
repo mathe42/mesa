@@ -1,0 +1,9 @@
+error[M1008]: `\` ist in Zeichenketten nicht erlaubt
+  --> m1008-backslash.mesa:9:18
+  |
+9 |   if title == "C:\temp" { abort BadTitle }
+  |                  ^ reserviert
+  |
+  = hinweis: `\` ist für spätere Escape-Sequenzen reserviert; im MVP gibt es keine
+
+mesa check: 1 Fehler in m1008-backslash

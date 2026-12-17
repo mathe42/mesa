@@ -46,6 +46,7 @@ Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verst
 | M1005 | Schlüsselwort oder reserviertes Wort (`ctx`) als Name | Grammatik, Konzept 10 | `m1005-reserviert` |
 | M1006 | Teil der Abfrage doppelt oder in falscher Reihenfolge | 3.3 | `m1006-reihenfolge` |
 | M1007 | `return` ist nicht die letzte Anweisung | 3.4 | `m1007-return` |
+| M1008 | `\` in einer Zeichenkette (reserviert für Escapes) | ADR 0009 | `m1008-backslash` |
 | M2001 | Name doppelt vergeben (auch eingebaute Typen und Fehler) | 3.5 Namen | `m2001-doppelt` |
 | M2002 | unbekannter Typ | 3.5 Namen | `m2002-typ` |
 | M2003 | unbekannte Tabelle | 3.5 Namen | `m2003-tabelle` |

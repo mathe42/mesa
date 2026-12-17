@@ -1,0 +1,10 @@
+// Lexik (ADR 0009): `\` ist in Zeichenketten für spätere Escapes reserviert
+
+table lists {
+  id:    u64 key
+  title: str[..80]
+}
+
+txn create_list(title: str[..80]) {
+  if title == "C:\temp" { abort BadTitle }
+}

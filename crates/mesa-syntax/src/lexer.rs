@@ -210,6 +210,17 @@ pub fn lex(file: FileId, src: &str) -> Result<Vec<Token>, Diagnostic> {
             b'"' => {
                 i += 1;
                 while i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' {
+                        // Reserved for escapes, so that adding them later
+                        // does not change the meaning of existing literals.
+                        return Err(Diagnostic::new(
+                            codes::BACKSLASH_IN_STRING,
+                            "`\\` ist in Zeichenketten nicht erlaubt",
+                            span(i, i + 1),
+                            "reserviert",
+                            "`\\` ist für spätere Escape-Sequenzen reserviert; im MVP gibt es keine",
+                        ));
+                    }
                     i += 1;
                 }
                 if bytes.get(i) != Some(&b'"') {
@@ -343,6 +354,10 @@ mod tests {
             codes::UNTERMINATED_STRING
         );
         assert_eq!(lex(0, "a ä").unwrap_err().code, codes::UNEXPECTED_CHAR);
+        assert_eq!(
+            lex(0, "\"a\\b\"").unwrap_err().code,
+            codes::BACKSLASH_IN_STRING
+        );
         assert_eq!(lex(0, "a | b").unwrap_err().code, codes::UNEXPECTED_CHAR);
         assert_eq!(
             lex(0, "99999999999999999999").unwrap_err().code,

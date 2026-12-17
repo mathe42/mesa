@@ -23,8 +23,9 @@ ident     = ( letter | "_" ) , { letter | digit | "_" } ;   (* kein Schlüsselwo
 letter    = "a" | ... | "z" | "A" | ... | "Z" ;              (* nur ASCII *)
 digit     = "0" | ... | "9" ;
 int       = digit , { digit } ;                              (* höchstens 2^64 - 1 *)
-string    = '"' , { ? jedes Zeichen außer '"' und Zeilenumbruch ? } , '"' ;
-                                                             (* keine Escapes *)
+string    = '"' , { ? jedes Zeichen außer '"', '\' und Zeilenumbruch ? } , '"' ;
+                                                             (* '\' ist für spätere Escapes
+                                                                reserviert (M1008) *)
 
 (* Schlüsselwörter, sämtlich reserviert:
      enum table record query txn key ref index unique

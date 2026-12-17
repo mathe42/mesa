@@ -79,6 +79,7 @@ pub mod codes {
     pub const RESERVED_WORD: Code = Code(1005);
     pub const PIPELINE_ORDER: Code = Code(1006);
     pub const RETURN_NOT_LAST: Code = Code(1007);
+    pub const BACKSLASH_IN_STRING: Code = Code(1008);
 
     // Names and types.
     pub const DUPLICATE_NAME: Code = Code(2001);
@@ -135,6 +136,7 @@ pub mod codes {
             "Teil der Abfrage doppelt oder in falscher Reihenfolge",
         ),
         (RETURN_NOT_LAST, "`return` ist nicht die letzte Anweisung"),
+        (BACKSLASH_IN_STRING, "`\\` in einer Zeichenkette"),
         (DUPLICATE_NAME, "Name doppelt vergeben"),
         (UNKNOWN_TYPE, "unbekannter Typ"),
         (UNKNOWN_TABLE, "unbekannte Tabelle"),
