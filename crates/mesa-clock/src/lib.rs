@@ -4,13 +4,15 @@
 //! (`mesa-runtime`), so both read time the same way and apply the same
 //! rule for the time of a transaction ([`next_time`]).
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A source of time in microseconds since 1970, UTC. It may jump back;
 /// [`next_time`] makes the time of transactions strictly monotone.
-pub trait Clock {
+///
+/// A clock is `Send`: the server hands it to its writer thread.
+pub trait Clock: Send + 'static {
     fn now(&mut self) -> i64;
 }
 
@@ -28,28 +30,29 @@ impl Clock for SystemClock {
     }
 }
 
-/// A clock set by hand. Clones share the same time, so a test keeps one
-/// handle and gives another to the interpreter or the store.
+/// A clock set by hand. Clones share the same time, also across threads,
+/// so a test keeps one handle and gives another to the interpreter or to
+/// the server's writer thread.
 #[derive(Clone, Debug, Default)]
-pub struct ManualClock(Rc<Cell<i64>>);
+pub struct ManualClock(Arc<AtomicI64>);
 
 impl ManualClock {
     pub fn new(micros: i64) -> Self {
-        ManualClock(Rc::new(Cell::new(micros)))
+        ManualClock(Arc::new(AtomicI64::new(micros)))
     }
 
     pub fn set(&self, micros: i64) {
-        self.0.set(micros);
+        self.0.store(micros, Ordering::SeqCst);
     }
 
     pub fn get(&self) -> i64 {
-        self.0.get()
+        self.0.load(Ordering::SeqCst)
     }
 }
 
 impl Clock for ManualClock {
     fn now(&mut self) -> i64 {
-        self.0.get()
+        self.get()
     }
 }
 
@@ -78,6 +81,14 @@ mod tests {
         let mut b = a.clone();
         a.set(-7);
         assert_eq!(b.now(), -7);
+    }
+
+    #[test]
+    fn manual_clock_is_shared_across_threads() {
+        let a = ManualClock::new(1);
+        let mut b = a.clone();
+        std::thread::spawn(move || a.set(42)).join().unwrap();
+        assert_eq!(b.now(), 42);
     }
 
     #[test]
