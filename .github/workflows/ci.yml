@@ -19,8 +19,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      # Includes `mesa build examples/todo` and the differential test in
-      # tests/diff (crates/mesa-cli/tests/build.rs).
+      # Includes `mesa build examples/todo`, the differential and crash tests
+      # in tests/diff and the tests of examples/todo
+      # (crates/mesa-cli/tests/build.rs).
       - run: cargo test
       # tests/diff is its own workspace next to the generated crates; it
       # exists only after `cargo test` ran `mesa build`. Run from its
@@ -29,3 +30,9 @@ jobs:
         working-directory: tests/diff
       - run: cargo clippy --all-targets -- -D warnings
         working-directory: tests/diff
+      # The applications of the TODO example: also their own workspace
+      # next to the generat (todo, todo-web).
+      - run: cargo fmt --check
+        working-directory: examples/todo
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: examples/todo
