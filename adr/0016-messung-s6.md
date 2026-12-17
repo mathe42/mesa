@@ -1,6 +1,6 @@
 # 0016 – Erstes Leistungssignal aus S6: Messaufbau
 
-**Status:** Entwurf (Plan freigegeben am 2026-12-17; die Befunde beim Bau warten auf Bestätigung)  
+**Status:** Entwurf (Plan freigegeben am 2026-12-17, gemessen am 2026-12-17; die Befunde B1–B13 warten auf Bestätigung)  
 **Datum:** 2026-12-17  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 1 (Punkt 5), 9 („Erstes Leistungssignal“) und 13 (S6); Bauplan v0.13, Leistungshypothesen und Phase 0 (nur gelesen); ADR 0004, 0011, 0014 und 0015
 
@@ -102,6 +102,18 @@ Zurückhaltende Lösungen, die auf Bestätigung warten:
 - **B8 – Umgebung im Container:** Das Image baut auf `postgres:19-trixie` auf (PostgreSQL 19.0) mit Rust 1.98.1 über rustup, wie unter Windows. Der Container bekommt `--shm-size=1g`, weil PostgreSQL gemeinsamen Speicher nutzt und Dockers Vorgabe 64 MiB ist. Gemessen wird der eingecheckte Stand (`HEAD`), geklont in das Volume `mesa-bench`.
 - **B9 – Beobachtungen aus den Probeläufen** (kleiner Datensatz, Zeiten unter 1 s, keine Messung): Ein Aufruf über einen Unix-Socket dauert in der WSL2-VM mehrfach so lange wie über AF_UNIX unter Windows. Das trifft Mesa über den Socket und PostgreSQL gleichermaßen und verschiebt das Verhältnis zugunsten der Systeme im selben Prozess; der Bericht muss es als Einschränkung nennen. SQLite braucht unter Windows für jede Anweisung eine Lesetransaktion mit Dateisperren; das kostet dort einige Mikrosekunden mehr als unter Linux (mit `journal_mode = DELETE` noch mehr). Die Einstellungen bleiben wie freigegeben.
 - **B10 – Plan von PostgreSQL auf dem kleinen Datensatz:** Auf 712 Zeilen wählt PostgreSQL für `open_todos` einen sequenziellen Scan mit Sortierung statt des Index. Das ist für die Gleichheitsprüfung in der CI belanglos; für die Messung auf dem vollen Datensatz steht der Plan im Bericht (`check.txt`).
+- **B11 – Plan von PostgreSQL auf dem vollen Datensatz:** Für `open_todos` wählt der Planer einen Bitmap-Scan über `todos_by_list` mit anschließender Sortierung nach `created`, nicht einen geordneten Index-Scan; für `get_todo` den Primärschlüssel. Die Messung lässt den Planer unverändert (keine Hinweise, keine geänderten Kosten), weil „PostgreSQL mit Standardeinstellungen“ verglichen wird.
+- **B12 – Gemessen mit Energieschema „Ausbalanciert“:** Der Laptop hing am Netz (Akku 100 %), das Energieschema stand aber auf „Ausbalanciert“ statt „Beste Leistung“. Der Nutzer hat bewusst so gestartet; es wurde nicht in einem anderen Modus gemessen. `env.txt` beider Läufe hält Schema und Netzbetrieb fest, der Bericht nennt es als Einschränkung.
+- **B13 – Pfade unter Git Bash:** Im Windows-Lauf scheiterte nur der letzte Schritt von `run.sh` (`bench-summary`), weil Git Bash in einer kommagetrennten Liste nur den ersten Pfad umwandelt. Die drei Läufe waren vollständig; `summary.md` wurde mit demselben Programm aus den unveränderten Rohdaten erzeugt, `run.sh` ist korrigiert.
+
+## Ergebnis
+
+Bericht in `benches/REPORT.md`, Rohzahlen unter `benches/results/2026-12-17-linux/` und `benches/results/2026-12-17-windows/`.
+
+- Die Gleichheitsprüfung über den ganzen Datensatz war auf allen vier Systemen grün.
+- Unter Linux ist Mesa über den Socket in allen Fällen schneller als PostgreSQL, bleibt aber in jedem Fall unter dem Dreifachen der Lesehypothese. Die Verhältnisse stehen in der Kurzfassung des Berichts.
+- Ein großer Teil der Zeit über den Socket ist Transport. Das deckt sich mit dem Risiko „Prozesswechsel bestimmt die Latenz“ aus dem Bauplan und ist in der WSL2-VM besonders ausgeprägt (B9).
+- Das ist ein grobes Signal, kein Go/No-Go.
 
 ## Folgen
 
