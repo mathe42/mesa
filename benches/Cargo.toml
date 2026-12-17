@@ -1,0 +1,39 @@
+# The performance signal of S6 (MVP concept, sections 9 and 13; ADR 0016):
+# get_todo and open_todos of the TODO app on Mesa (over the socket and in
+# the same process), SQLite in the same process and PostgreSQL over a Unix
+# socket. Its own workspace, because it depends on the generated crates
+# under target/mesa/todo, which exist only after `mesa build examples/todo`.
+[package]
+name = "mesa-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "bench-prepare"
+path = "src/bin/bench-prepare.rs"
+
+[[bin]]
+name = "bench-check"
+path = "src/bin/bench-check.rs"
+
+[dependencies]
+todo-server = { path = "../target/mesa/todo/server" }
+todo-client = { path = "../target/mesa/todo/client" }
+mesa-runtime = { path = "../crates/mesa-runtime" }
+mesa-client = { path = "../crates/mesa-client" }
+mesa-clock = { path = "../crates/mesa-clock" }
+# SQLite compiled in, so every platform measures the same version
+# (ADR 0016).
+rusqlite = { version = "0.44", features = ["bundled"] }
+# The common synchronous Rust client of PostgreSQL; Unix sockets only on
+# Unix (ADR 0016).
+postgres = "0.19"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"

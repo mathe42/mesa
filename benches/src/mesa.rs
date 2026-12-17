@@ -1,0 +1,174 @@
+//! Mesa through the generated client: over the socket to the release
+//! server as its own process, or to the dispatcher in the same process.
+
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use mesa_client::Exchange;
+use mesa_runtime::{DEFAULT_MAX_REQUEST, Dispatcher, IdKeys, Store, SystemClock};
+use todo_client::{ListsId, Priority, TodoClient, TodoRow, TodosId};
+
+use crate::data::{MAP_SIZE, Prepared};
+use crate::{Backend, Page, Row};
+
+/// The server in the same process: frames go straight to the dispatcher
+/// (as level 1 of `tests/diff`).
+pub struct InProcess(pub Dispatcher<todo_server::Server>);
+
+impl Exchange for InProcess {
+    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>> {
+        let (frame, _) = self.0.exchange(request);
+        if frame.is_empty() {
+            Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "keine Antwort",
+            ))
+        } else {
+            Ok(frame)
+        }
+    }
+}
+
+/// The common row of a generated `TodoRow`.
+pub fn todo_row(r: TodoRow) -> Row {
+    Row {
+        id: r.id.0,
+        title: r.title,
+        done: r.done,
+        priority: match r.priority {
+            Priority::Low => 0,
+            Priority::Normal => 1,
+            Priority::High => 2,
+        },
+        due: r.due,
+        created: r.created,
+    }
+}
+
+/// Mesa through the generated client, over any exchange.
+pub struct Mesa<E: Exchange>(pub TodoClient<E>);
+
+impl<E: Exchange> Backend for Mesa<E> {
+    fn get_todo(&mut self, id: u64) -> Result<Option<Row>, String> {
+        self.0
+            .get_todo(TodosId(id))
+            .map(|r| r.map(todo_row))
+            .map_err(|e| format!("Mesa get_todo: {e}"))
+    }
+
+    fn open_todos(&mut self, list: u64) -> Result<Page, String> {
+        let rows = self
+            .0
+            .open_todos(ListsId(list))
+            .map_err(|e| format!("Mesa open_todos: {e}"))?;
+        let truncated = rows.truncated();
+        Ok(Page {
+            rows: rows.rows.into_iter().map(todo_row).collect(),
+            truncated,
+        })
+    }
+}
+
+/// A client over the socket of a running server; one connection.
+pub fn over_socket(socket: &Path) -> Mesa<todo_client::SocketExchange> {
+    Mesa(TodoClient::connect(socket))
+}
+
+/// The store copy of a prepared data set, opened in this process. Clone
+/// the dispatcher for more clients.
+pub fn open_in_process(data: &Prepared) -> Result<Dispatcher<todo_server::Server>, String> {
+    let dir = data.mesa_inproc_dir();
+    let store = Store::open(
+        &dir,
+        MAP_SIZE,
+        &<todo_server::Server as mesa_runtime::Service>::SPEC,
+        SystemClock,
+        IdKeys::Random,
+    )
+    .map_err(|e| format!("{}: {e}", dir.display()))?;
+    // Only queries run here; the writer thread ends with the last clone of
+    // the dispatcher.
+    let (dispatcher, _writer) = Dispatcher::start(store, DEFAULT_MAX_REQUEST);
+    Ok(dispatcher)
+}
+
+/// A client in the same process.
+pub fn in_process(dispatcher: &Dispatcher<todo_server::Server>) -> Mesa<InProcess> {
+    Mesa(TodoClient::with_exchange(InProcess(dispatcher.clone())))
+}
+
+/// The server as its own process, killed when the guard is dropped, also
+/// when a benchmark or test fails.
+pub struct ServerProcess {
+    child: Child,
+    socket: PathBuf,
+}
+
+impl ServerProcess {
+    /// Starts `exe` on the server's data directory of `data` and waits
+    /// until it accepts connections.
+    pub fn start(exe: &Path, data: &Prepared) -> Result<ServerProcess, String> {
+        if !exe.is_file() {
+            return Err(format!(
+                "{} fehlt; zuerst `mesa build examples/todo --release`",
+                exe.display()
+            ));
+        }
+        let socket = data.socket_path();
+        let _ = std::fs::remove_file(&socket);
+        let child = Command::new(exe)
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--data-dir")
+            .arg(data.mesa_dir())
+            .arg("--map-size")
+            .arg(MAP_SIZE.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", exe.display()))?;
+        let mut guard = ServerProcess { child, socket };
+        guard.wait_ready()?;
+        Ok(guard)
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    fn wait_ready(&mut self) -> Result<(), String> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                let mut err = String::new();
+                if let Some(e) = self.child.stderr.as_mut() {
+                    let _ = e.read_to_string(&mut err);
+                }
+                return Err(format!("der Server endete beim Start ({status}): {err}"));
+            }
+            if mesa_runtime::connect(&self.socket).is_ok() {
+                // From now on the server's messages go to our stderr, so
+                // the pipe never fills up.
+                if let Some(mut e) = self.child.stderr.take() {
+                    std::thread::spawn(move || io::copy(&mut e, &mut io::stderr()));
+                }
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Err(format!(
+            "der Server lauscht nach 20 s nicht auf {}",
+            self.socket.display()
+        ))
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
