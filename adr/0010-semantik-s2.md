@@ -68,6 +68,14 @@ Der Bauplan verlangt NFC beim Schreiben, das MVP-Konzept nicht.
 
 **Entscheidung:** in S2 in `mesa-ref`. Ob er in S3 in ein gemeinsames Crate wandert oder doppelt geführt wird, entscheidet S3.
 
+## Nachtrag beim Bau
+
+Beim Bauen kamen drei kleine Fragen dazu. Jeweils gilt die zurückhaltendste Lösung, beschrieben in `spec/semantics.md`:
+
+- **Verweis einer Zeile auf sich selbst.** `delete` meldet `ReferenceInUse` nur für Verweise aus *anderen* Zeilen. Im MVP verweist keine Tabelle auf sich selbst, die Frage ist also nur theoretisch.
+- **Gelesene Zeilen sind Kopien.** `let x = T.get(k)` bindet die Zeile, wie sie beim Lesen war. Ein späteres `update` derselben Zeile ändert `x.feld` nicht.
+- **Ungültige Argumente.** Sie werden vor allem anderen abgelehnt. Die Operation läuft nicht, die Uhr wird nicht gelesen. Wie der Server das meldet, entscheidet S4.
+
 ## Neue Abhängigkeit
 
 `serde_json` (1.x): Abschnitt 5 verlangt, dass die L-IR als JSON lesbar ist. `serde_json` ist der gepflegte Standard für `serde` und bringt nur `itoa`, `ryu` und `memchr` mit. `serde` selbst ist in CLAUDE.md vorgesehen.
