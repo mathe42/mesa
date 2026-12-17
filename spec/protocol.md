@@ -41,7 +41,7 @@ Der Test `request_header_golden_bytes` in `crates/mesa-proto/src/frame/tests.rs`
 
 1. Magic nicht `MESA`: Der Gegenüber spricht kein Mesa. Der Server schließt die Verbindung ohne Antwort.
 2. Version nicht 1, Flags nicht 0 oder Sitzungs-ID nicht 0: `Error(BadHeader)`. Danach schließt der Server die Verbindung, weil er dem übrigen Strom nicht mehr trauen kann.
-3. Länge über der Obergrenze des Servers: `Error(LimitExceeded)`. Der Server liest die Nutzlast nicht und schließt danach die Verbindung.
+3. Länge über der Obergrenze des Servers: `Error(LimitExceeded)`. Der Server nimmt die Nutzlast nicht an (er puffert und dekodiert sie nicht) und schließt danach die Verbindung.
 4. Unbekannte Methoden-ID: `Error(UnknownMethod)`. Die Nutzlast wird gelesen und verworfen, die Verbindung bleibt offen.
 5. `txn` mit Vorgangs-ID 0 oder `query` mit einer Vorgangs-ID ungleich 0: `Error(BadHeader)`. Die Nutzlast wird gelesen und verworfen, die Verbindung bleibt offen.
 6. Nutzlast lässt sich nicht dekodieren oder verletzt ihre Typen: `Error(BadPayload)` (Abschnitt 4).
