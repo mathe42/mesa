@@ -1,6 +1,6 @@
 # Semantik der MVP-Bausteine
 
-Stand: S3, L-IR v1, MVP-Konzept 0.3, ADR 0010 und 0013.
+Stand: S4, L-IR v1 und P-IR v1, MVP-Konzept 0.3, ADR 0010, 0013 und 0014.
 
 Dieses Dokument legt fest, was jede Abfrage und jede Transaktion bedeutet. Es beschreibt die Bedeutung über der L-IR, weil sie die feste Grenze zwischen Frontend und allem dahinter ist (Konzept, Abschnitte 5 und 11). Der Referenzinterpreter `mesa-ref` setzt dieses Dokument wörtlich und ohne Optimierung um. Der generierte Server muss in S4 dieselben Ergebnisse liefern (Differentialtest). Widersprechen sich Dokument und Interpreter, ist das ein Fehler in einem von beiden und wird geklärt, nicht still angepasst.
 
@@ -114,6 +114,29 @@ Eine Transaktion hat außerdem `aborts` (die Abbruchnamen in der Reihenfolge des
 - Jede Änderung, die ein Leser kennen muss, erhöht die Version, auch ein neuer Knoten. Die Knotentypen sind in Rust keine `#[non_exhaustive]`-Aufzählungen: Ein neuer Knoten soll jeden Verbraucher am Übersetzen hindern, statt still übergangen zu werden (ADR 0010).
 - Die L-IR der TODO-App liegt als `tests/lir/todo.lir.json` im Repo. Jede Änderung der Absenkung zeigt sich dort.
 
+### 3.7 P-IR v1
+
+Die P-IR beschreibt, wie eine Operation berechnet wird. `mesa_ir::pir::lower` leitet sie aus der L-IR ab, eins zu eins, weil es im MVP genau einen Plan gibt. Der Codegenerator liest nur die P-IR und schreibt ihre Schritte der Reihe nach aus. Alle Entscheidungen über die Bedeutung fallen in der Absenkung, nicht im Generator. `mesa explain` zeigt beide Formen.
+
+**Abfragen** sind eine Pipeline: eine Quelle, optional `Filter`, dann `Project` und `Take n` (bei `Seq`) oder `One` (bei `Option`).
+
+| Quelle | Aus | Bedeutung |
+| --- | --- | --- |
+| `Fetch table key` | `Get` | die Zeile mit diesem Schlüssel aus `t/<tabelle>` |
+| `PrefixScan index key=[…]` | `IndexScan` | alle Einträge von `i/…` oder `iu/…` (`unique`), deren Schlüssel mit der Kodierung der Präfixwerte beginnt, danach `FetchRow` |
+
+Jeder Präfixwert trägt seine Schlüsselkodierung (`id`, `bool`, `str`, …). `Filter` verwirft Zeilen, bevor `Take` zählt. `exists(…)` wird zu einer Quelle ohne Filter und ohne Dekodieren der Zeile: Ein Schlüssel oder ein Indexeintrag genügt.
+
+**Transaktionen** sind Schritte in einer Schreibtransaktion. `Insert`, `Update` und `Delete` nennen ihre eingebauten Prüfungen ausdrücklich, in der Reihenfolge aus Abschnitt 5.2:
+
+| Schritt | Prüfungen |
+| --- | --- |
+| `Insert` | `NextId`, Zeile bilden, `CheckRef` für jedes `ref`-Feld, `CheckUnique` für jeden eindeutigen Index, `PutRow` mit allen Indizes |
+| `Update` | `CheckRef` für jedes geänderte `ref`-Feld, `CheckUnique` für jeden eindeutigen Index mit einem geänderten Feld (die eigene Zeile zählt nicht), `PutRow` mit `reindex` = den Indizes mit einem geänderten Feld |
+| `Delete` | `CheckNoRefs` für jedes `ref`-Feld irgendeiner Tabelle auf diese Tabelle, über den Index, der mit dem Feld beginnt (M2304), dann `DeleteRow` mit allen Indizes |
+
+Ein `Guard` hat in P-IR v1 keinen Plan. Die Absenkung lehnt ihn ab, statt ihn still zu übergehen.
+
 ## 4. Abfragen
 
 Eine Abfrage wertet ihre Zeilenquelle über dem zuletzt übernommenen Zustand aus. Sie ändert nichts und liest keine Uhr.
@@ -196,5 +219,4 @@ Schlüsselkodierung und Permutation stehen seit S3 in `spec/keys.md`, Speicherla
 
 | Thema | Schritt |
 | --- | --- |
-| Nummern der Abbruchcodes, Fehler bei ungültigen Argumenten, Wiederholungsschutz | S4, S5 |
-| P-IR und ihre Absenkung aus der L-IR | S4 |
+| Nummern der Abbruchcodes, Fehler bei ungültigen Argumenten, Wiederholungsschutz | S4, `spec/protocol.md` |

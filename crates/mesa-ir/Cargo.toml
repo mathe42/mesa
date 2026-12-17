@@ -1,6 +1,6 @@
 [package]
 name = "mesa-ir"
-description = "Intermediate representations of Mesa: L-IR (and later P-IR) with JSON form"
+description = "Intermediate representations of Mesa: L-IR with JSON form and P-IR"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

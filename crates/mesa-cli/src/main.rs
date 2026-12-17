@@ -8,7 +8,7 @@ use codespan_reporting::diagnostic as cs;
 use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term::termcolor::{ColorChoice, StandardStream};
 use codespan_reporting::term::{self, Chars, Config, Styles, StylesWriter};
-use mesa_ir::lir;
+use mesa_ir::{lir, pir};
 use mesa_syntax::Diagnostic;
 use serde::Deserialize;
 
@@ -17,8 +17,9 @@ Aufruf: mesa <Befehl> [Argumente]
 
 Befehle:
   check <pfad>                    prüft ein Projekt (Verzeichnis mit mesa.toml) oder eine .mesa-Datei
-  explain <op> [<pfad>] [--json]  zeigt die L-IR einer Abfrage oder Transaktion;
-                                  <pfad> ist standardmäßig das aktuelle Verzeichnis
+  explain <op> [<pfad>] [--json]  zeigt L-IR und P-IR einer Abfrage oder Transaktion
+                                  (mit --json nur die L-IR); <pfad> ist standardmäßig
+                                  das aktuelle Verzeichnis
 
 Optionen:
   -h, --help                      zeigt diese Hilfe
@@ -198,8 +199,8 @@ fn check(path: &Path) -> ExitCode {
     }
 }
 
-/// `mesa explain <op> [<pfad>] [--json]`: the L-IR of one operation. The
-/// P-IR follows in S4 (ADR 0008).
+/// `mesa explain <op> [<pfad>] [--json]`: the L-IR and the P-IR of one
+/// operation; with `--json` the L-IR only (its JSON form is the boundary).
 fn explain(args: &[&str]) -> ExitCode {
     let json = args.contains(&"--json");
     let rest: Vec<&str> = args.iter().copied().filter(|a| *a != "--json").collect();
@@ -230,8 +231,18 @@ fn explain(args: &[&str]) -> ExitCode {
     };
     if json {
         print!("{}", found.to_json());
-    } else {
-        print!("{found}");
+        return ExitCode::SUCCESS;
+    }
+    let plans = match pir::lower(&module) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("fehler: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    print!("{found}");
+    if let Some(plan) = plans.plan(op) {
+        print!("{plan}");
     }
     ExitCode::SUCCESS
 }
