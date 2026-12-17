@@ -19,6 +19,14 @@ path = "src/bin/bench-prepare.rs"
 name = "bench-check"
 path = "src/bin/bench-check.rs"
 
+[[bin]]
+name = "bench-summary"
+path = "src/bin/bench-summary.rs"
+
+[[bench]]
+name = "read"
+harness = false
+
 [dependencies]
 todo-server = { path = "../target/mesa/todo/server" }
 todo-client = { path = "../target/mesa/todo/client" }
@@ -31,8 +39,10 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 # The common synchronous Rust client of PostgreSQL; Unix sockets only on
 # Unix (ADR 0016).
 postgres = "0.19"
+serde_json = "1"
 
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 tempfile = "3"
 
 [lints.rust]
