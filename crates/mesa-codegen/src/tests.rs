@@ -1,8 +1,8 @@
 use mesa_ir::lir::Module;
 use mesa_ir::pir;
 
-use crate::server;
 use crate::{ServerDefaults, parse_size};
+use crate::{api, client, server};
 
 pub(crate) fn todo() -> (Module, pir::Module) {
     let module = Module::from_json(include_str!("../../../tests/lir/todo.lir.json"))
@@ -42,4 +42,47 @@ fn sizes() {
     assert_eq!(parse_size("4096"), Some(4096));
     assert_eq!(parse_size("0"), None);
     assert_eq!(parse_size("1GB"), None);
+}
+
+#[test]
+fn api_json_describes_the_todo_app() {
+    let (module, _) = todo();
+    let api = api::api(&module);
+    let add = api.methods.iter().find(|m| m.name == "add_todo").unwrap();
+    assert_eq!(add.id, 0xc094_4b7e);
+    assert_eq!(
+        add.signature,
+        "txn add_todo(Id<lists>,str[..200],Priority,timestamp?)->Id<todos>"
+    );
+    let aborts: Vec<_> = add.aborts.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        aborts,
+        [
+            "EmptyTitle",
+            "ListNotFound",
+            "Conflict",
+            "ReferenceMissing",
+            "ReferenceInUse"
+        ]
+    );
+    assert_eq!(add.aborts[1].code, 0xbbb0_645b);
+    assert_eq!(api.errors.len(), 6);
+    // It reads back unchanged.
+    let again = mesa_proto::api::Api::from_json(&api.to_json()).unwrap();
+    assert_eq!(again, api);
+}
+
+#[test]
+fn the_client_comes_from_api_json_alone() {
+    let (module, _) = todo();
+    let json = api::api(&module).to_json();
+    let api = mesa_proto::api::Api::from_json(&json).unwrap();
+    let lib = client::generate(&api).unwrap();
+    assert!(lib.contains("pub struct TodoClient<E: Exchange = SocketExchange>"));
+    assert!(lib.contains("pub struct ListsId(pub u64);"));
+    assert!(lib.contains("request_id: RequestId,"));
+    assert!(
+        lib.contains("0xbbb0645b => Some(AddTodoAbort::ListNotFound)"),
+        "{lib}"
+    );
 }

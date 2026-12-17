@@ -11,6 +11,8 @@
 //! generated function names its source position and shows its plan.
 //! Code is built with `quote` and printed with `prettyplease`.
 
+pub mod api;
+pub mod client;
 mod names;
 pub mod server;
 
@@ -83,7 +85,14 @@ fn separate_items(code: &str) -> String {
         if let Some(p) = prev {
             let attached =
                 is_prefix(p) || (is_use(p) && is_use(line)) || (is_inner(p) && is_inner(line));
-            if top && !attached {
+            // An item inside an impl or module after the end of the
+            // previous one.
+            let indent = line.len() - line.trim_start().len();
+            let inner_item = indent > 0
+                && p.len() - p.trim_start().len() == indent
+                && p.trim_start() == "}"
+                && !line.trim_start().starts_with(['}', ')', ']']);
+            if (top && !attached) || inner_item {
                 out.push('\n');
             }
         }
