@@ -1,0 +1,9 @@
+error[M2306]: Enum `Big` hat 256 Varianten, erlaubt sind höchstens 255
+  --> m2306-enum-varianten.mesa:3:6
+  |
+3 | enum Big {
+  |      ^^^ zu viele Varianten
+  |
+  = hinweis: im Schlüssel steht eine Variante als ein Byte, `FF` ist reserviert; für so viele Werte lege eine Tabelle an und verweise mit `Id<T>` darauf
+
+mesa check: 1 Fehler in m2306-enum-varianten

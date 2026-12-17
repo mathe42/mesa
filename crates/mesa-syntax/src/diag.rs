@@ -124,6 +124,8 @@ pub mod codes {
     pub const OPTIONAL_IN_KEY: Code = Code(2303);
     pub const REF_WITHOUT_INDEX: Code = Code(2304);
     pub const REF_TARGET: Code = Code(2305);
+    pub const ENUM_TOO_LARGE: Code = Code(2306);
+    pub const INDEX_KEY_TOO_LONG: Code = Code(2307);
 
     /// Every code with a short German title, in ascending order.
     pub const ALL: &[(Code, &str)] = &[
@@ -180,6 +182,8 @@ pub mod codes {
             REF_TARGET,
             "`ref` zeigt nicht auf einen passenden Schlüssel",
         ),
+        (ENUM_TOO_LARGE, "Enum mit mehr als 255 Varianten"),
+        (INDEX_KEY_TOO_LONG, "Indexschlüssel kann zu lang werden"),
     ];
 }
 

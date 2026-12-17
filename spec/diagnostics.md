@@ -1,6 +1,6 @@
 # Diagnosen und Prüfregeln
 
-Stand: S2, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010.
+Stand: S3, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010, 0012 und 0013.
 
 ## Codes sind stabil
 
@@ -83,6 +83,8 @@ Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verst
 | M2303 | optionales Feld als Schlüssel oder im Index | 3.5 kein Schlüsselfeld optional | `m2303-optional` |
 | M2304 | `ref` ohne Index, der mit dem Feld beginnt | 3.5 `ref` mit Index | `m2304-ref-index` |
 | M2305 | `ref` zeigt nicht auf den Schlüssel, oder das Feld ist nicht `Id<Ziel>` | 3.2 | `m2305-ref-ziel` |
+| M2306 | Enum mit mehr als 255 Varianten | ADR 0012 | `m2306-enum-varianten` |
+| M2307 | Schlüssel eines Index kann länger als 511 Bytes werden | ADR 0013 | `m2307-schluessellaenge` |
 
 ## Typregeln
 
@@ -110,6 +112,10 @@ Ein optionaler Wert passt nie in ein Pflichtziel (M2010). `Id<A>`, `Id<B>` und `
 **Bedingungen in Transaktionen** verwenden Parameter, Variablen, Felder gelesener Zeilen (`x.feld`), `now()`, Literale und `exists(<Zugriff>)`. Ein Zugriff in `exists` ist `get` oder ein Indexzugriff und braucht kein `limit`.
 
 **`update` und `delete`** brauchen eine Zeile, deren Existenz feststeht: Vorher steht in derselben Transaktion `let x = T.get(k) else abort …` oder `let k = T.insert { … }` derselben Tabelle, und der Schlüssel wird genauso geschrieben (`k`, bei einer gelesenen Zeile auch `x.<schlüssel>`). Ein `delete` auf der Tabelle macht alle bis dahin bekannten Zeilen dieser Tabelle wieder unsicher (M2207, ADR 0010). Zur Laufzeit kann `update` oder `delete` deshalb keine fehlende Zeile treffen.
+
+**Enums** haben höchstens 255 Varianten. Im Schlüssel steht eine Variante als ein Byte `00` bis `FE`, das Byte `FF` ist reserviert (ADR 0012, `spec/keys.md`) (M2306).
+
+**Länge von Indexschlüsseln.** LMDB nimmt Schlüssel bis 511 Bytes. Die größte kodierte Länge eines Indexschlüssels ist die Summe seiner Felder nach `spec/keys.md`: `bool` und Enums 1 Byte, `i64`, `u64`, `timestamp` und `Id<T>` 8 Bytes, `str[..N]` bis zu 2N + 2 Bytes (jedes Nullbyte wird verdoppelt, dazu die Endmarke). Ein nicht eindeutiger Index hängt den Zeilenschlüssel mit 8 Bytes an, ein eindeutiger nicht (`spec/storage.md`). Überschreitet die Summe 511, meldet der Compiler M2307. Ein einzelnes `str` darf deshalb in einem eindeutigen Index höchstens `str[..254]` sein, in einem nicht eindeutigen höchstens `str[..250]`.
 
 **Abbruchnamen** dürfen nicht `Conflict`, `ReferenceMissing` oder `ReferenceInUse` heißen. Diese drei Fehler gibt es immer (M2001).
 

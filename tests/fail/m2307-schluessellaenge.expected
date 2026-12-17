@@ -1,0 +1,17 @@
+error[M2307]: ein Schlüssel von `people.by_name` kann 512 Bytes lang werden, erlaubt sind 511
+   --> m2307-schluessellaenge.mesa:10:9
+   |
+10 |   index by_name(name) unique
+   |         ^^^^^^^ bis zu 512 Bytes
+   |
+   = hinweis: `str[..N]` braucht im Schlüssel bis zu 2N + 2 Bytes, die übrigen Typen 1 oder 8; verkleinere die Grenze oder nimm das Feld aus dem Index
+
+error[M2307]: ein Schlüssel von `people.by_note` kann 512 Bytes lang werden, erlaubt sind 511
+   --> m2307-schluessellaenge.mesa:12:9
+   |
+12 |   index by_note(note)
+   |         ^^^^^^^ bis zu 512 Bytes
+   |
+   = hinweis: `str[..N]` braucht im Schlüssel bis zu 2N + 2 Bytes, die übrigen Typen 1 oder 8, dazu kommen 8 Bytes Zeilenschlüssel; verkleinere die Grenze oder nimm das Feld aus dem Index
+
+mesa check: 2 Fehler in m2307-schluessellaenge

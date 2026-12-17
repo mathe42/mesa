@@ -119,6 +119,45 @@ mod tests {
     }
 
     #[test]
+    fn enum_with_255_variants_is_allowed() {
+        let variants = |n: usize| {
+            (0..n)
+                .map(|i| format!("v{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        run(&format!("enum E {{ {} }}", variants(255))).unwrap_or_else(|d| panic!("{d:#?}"));
+        assert_eq!(
+            codes_of(&format!("enum E {{ {} }}", variants(256))),
+            vec![codes::ENUM_TOO_LARGE]
+        );
+    }
+
+    /// 511 bytes is the limit; a non-unique index adds the 8-byte row key.
+    #[test]
+    fn index_key_length_limit() {
+        let table = |ty: &str, unique: bool| {
+            let u = if unique { "unique" } else { "" };
+            format!("table t {{ id: u64 key  s: {ty}  index by_s(s) {u} }}")
+        };
+        run(&table("str[..254]", true)).unwrap_or_else(|d| panic!("{d:#?}"));
+        run(&table("str[..250]", false)).unwrap_or_else(|d| panic!("{d:#?}"));
+        assert_eq!(
+            codes_of(&table("str[..255]", true)),
+            vec![codes::INDEX_KEY_TOO_LONG]
+        );
+        assert_eq!(
+            codes_of(&table("str[..251]", false)),
+            vec![codes::INDEX_KEY_TOO_LONG]
+        );
+        // A huge bound must not overflow the computation.
+        assert_eq!(
+            codes_of(&table("str[..18446744073709551615]", true)),
+            vec![codes::INDEX_KEY_TOO_LONG]
+        );
+    }
+
+    #[test]
     fn ids_are_distinct() {
         assert_eq!(
             with("query q(x: Id<a>) -> Option<R> { b.get(x) |> map { id, p } }"),

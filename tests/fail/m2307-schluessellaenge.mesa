@@ -1,0 +1,14 @@
+// ADR 0013: ein LMDB-Schlüssel hat höchstens 511 Bytes. `str[..N]` braucht
+// bis zu 2N + 2 Bytes, ein nicht eindeutiger Index hängt 8 Bytes an.
+
+table people {
+  id:    u64 key
+  name:  str[..255]
+  email: str[..254]
+  note:  str[..251]
+  memo:  str[..250]
+  index by_name(name) unique
+  index by_email(email) unique
+  index by_note(note)
+  index by_memo(memo)
+}

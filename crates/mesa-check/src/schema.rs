@@ -8,6 +8,13 @@ use mesa_syntax::{Diagnostic, Ident, Span};
 
 use crate::types::*;
 
+/// Variants an enum may have: the key encoding writes variants 0 to 254
+/// as one byte and reserves `FF` (ADR 0012, `spec/keys.md`).
+const MAX_ENUM_VARIANTS: usize = 255;
+
+/// The longest key LMDB accepts, in bytes (ADR 0013).
+const MAX_KEY_LEN: u128 = 511;
+
 const BUILTIN_TYPES: &[&str] = &[
     "bool",
     "i64",
@@ -297,6 +304,19 @@ pub(crate) fn build(files: &[ast::File], names: &Names, diags: &mut Vec<Diagnost
                     seen.insert(&v.name, v.span);
                 }
             }
+            if e.variants.len() > MAX_ENUM_VARIANTS {
+                diags.push(Diagnostic::new(
+                    codes::ENUM_TOO_LARGE,
+                    format!(
+                        "Enum `{}` hat {} Varianten, erlaubt sind höchstens {MAX_ENUM_VARIANTS}",
+                        e.name.name,
+                        e.variants.len()
+                    ),
+                    e.name.span,
+                    "zu viele Varianten",
+                    "im Schlüssel steht eine Variante als ein Byte, `FF` ist reserviert; für so viele Werte lege eine Tabelle an und verweise mit `Id<T>` darauf",
+                ));
+            }
             schema.enums.push(EnumDef {
                 name: e.name.name.clone(),
                 variants: e.variants.iter().map(|v| v.name.clone()).collect(),
@@ -447,6 +467,34 @@ fn table(t: &ast::TableDecl, names: &Names, diags: &mut Vec<Diagnostic>) -> Tabl
             }
             positions.push(pos);
         }
+        if positions.len() == idx.fields.len() {
+            let fields_len: u128 = positions.iter().map(|&p| key_len(&fields[p].ty)).sum();
+            // `i/` appends the row key (8 bytes), `iu/` does not.
+            let total = if idx.unique {
+                fields_len
+            } else {
+                fields_len + 8
+            };
+            if total > MAX_KEY_LEN {
+                let row_key = if idx.unique {
+                    ""
+                } else {
+                    ", dazu kommen 8 Bytes Zeilenschlüssel"
+                };
+                diags.push(Diagnostic::new(
+                    codes::INDEX_KEY_TOO_LONG,
+                    format!(
+                        "ein Schlüssel von `{table_name}.{}` kann {total} Bytes lang werden, erlaubt sind {MAX_KEY_LEN}",
+                        idx.name.name
+                    ),
+                    idx.name.span,
+                    format!("bis zu {total} Bytes"),
+                    format!(
+                        "`str[..N]` braucht im Schlüssel bis zu 2N + 2 Bytes, die übrigen Typen 1 oder 8{row_key}; verkleinere die Grenze oder nimm das Feld aus dem Index"
+                    ),
+                ));
+            }
+        }
         indexes.push(IndexDef {
             name: idx.name.name.clone(),
             fields: positions,
@@ -461,6 +509,18 @@ fn table(t: &ast::TableDecl, names: &Names, diags: &mut Vec<Diagnostic>) -> Tabl
         key,
         indexes,
         span: t.name.span,
+    }
+}
+
+/// The longest key encoding of a value of this type (`spec/keys.md`): a
+/// string doubles every zero byte and ends with `00 00`.
+fn key_len(ty: &Ty) -> u128 {
+    match ty {
+        Ty::Bool | Ty::Enum(_) => 1,
+        Ty::I64 | Ty::U64 | Ty::Timestamp | Ty::Id(_) => 8,
+        Ty::Str(n) => 2 * u128::from(*n) + 2,
+        // Optional fields are rejected in indexes (M2303).
+        Ty::Opt(inner) => key_len(inner),
     }
 }
 
