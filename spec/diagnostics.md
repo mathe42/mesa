@@ -1,0 +1,112 @@
+# Diagnosen und Prüfregeln
+
+Stand: S1, MVP-Konzept 0.3, Abschnitt 3.5.
+
+## Codes sind stabil
+
+Diagnosecodes gehören zu den Dingen, die schon jetzt richtig sein müssen (Konzept, Abschnitt 11). Tests und später Agenten verlassen sich auf sie. Deshalb gilt:
+
+- Ein vergebener Code wird nie umnummeriert und nie für eine andere Regel wiederverwendet.
+- Eine Regel, die wegfällt, behält ihren Code als „zurückgezogen“ in dieser Liste.
+- Neue Codes kommen ans Ende ihres Bereichs.
+- Die Quelle der Wahrheit ist `mesa_syntax::diag::codes`. Der Test `every_code_has_a_fail_case` verlangt zu jedem Code einen Fehlfall `tests/fail/<code>-<name>.mesa`.
+
+| Bereich | Inhalt |
+| --- | --- |
+| `M1xxx` | Lexer und Syntax |
+| `M20xx` | Namen und Typen |
+| `M21xx` | Abfragen |
+| `M22xx` | Transaktionen |
+| `M23xx` | Schema |
+
+## Form einer Diagnose
+
+Jede Diagnose hat einen Code, eine Meldung, eine Hauptstelle mit Beschriftung, optional weitere Stellen und immer einen Hinweis:
+
+```
+error[M2104]: Indexzugriff nennt kein Präfix von todos.by_list(list_id, done, created)
+   --> m2104-praefix.mesa:28:3
+   |
+28 |   todos.by_list(done = false)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `done` steht an zweiter Stelle, `list_id` fehlt
+   |
+   = hinweis: gib zuerst `list_id = …` an oder lege einen Index an, der mit `done` beginnt
+```
+
+Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verstöße, sortiert nach Stelle.
+
+## Liste
+
+| Code | Bedeutung | Regel | Fehlfall |
+| --- | --- | --- | --- |
+| M1001 | unerwartetes Zeichen | Lexik | `m1001-zeichen` |
+| M1002 | Zeichenkette nicht abgeschlossen | Lexik | `m1002-zeichenkette` |
+| M1003 | Zahl zu groß (über 2^64 − 1) | Lexik | `m1003-zahl` |
+| M1004 | unerwartetes Symbol | Grammatik | `m1004-symbol` |
+| M1005 | Schlüsselwort oder reserviertes Wort (`ctx`) als Name | Grammatik, Konzept 10 | `m1005-reserviert` |
+| M1006 | Teil der Abfrage doppelt oder in falscher Reihenfolge | 3.3 | `m1006-reihenfolge` |
+| M1007 | `return` ist nicht die letzte Anweisung | 3.4 | `m1007-return` |
+| M2001 | Name doppelt vergeben (auch eingebaute Typen und Fehler) | 3.5 Namen | `m2001-doppelt` |
+| M2002 | unbekannter Typ | 3.5 Namen | `m2002-typ` |
+| M2003 | unbekannte Tabelle | 3.5 Namen | `m2003-tabelle` |
+| M2004 | unbekanntes Feld | 3.5 Namen | `m2004-feld` |
+| M2005 | unbekannter Name (Parameter, Variable) | 3.5 Namen | `m2005-name` |
+| M2006 | unbekannter Index | 3.5 Namen | `m2006-index` |
+| M2007 | unbekannte Enum-Variante | 3.5 Typen | `m2007-variante` |
+| M2008 | Name in `filter` ist zugleich Feld und Parameter | 3.5 Namen | `m2008-mehrdeutig` |
+| M2009 | `now()` außerhalb einer Transaktion | 3.4 | `m2009-now` |
+| M2010 | Typen passen nicht | 3.5 Typen | `m2010-typen` |
+| M2011 | Literal passt nicht in den Typ (Länge, Zahlenbereich) | 3.5 Längengrenzen von Literalen | `m2011-literal` |
+| M2012 | `str[..M]` in `str[..N]` mit M > N | 3.5 Typen | `m2012-grenze` |
+| M2013 | ID-Typen nicht austauschbar (auch mit `u64` und Zahlen) | 3.5 getrennte ID-Typen | `m2013-id` |
+| M2014 | Typ an dieser Stelle nicht erlaubt | 3.1 | `m2014-typ` |
+| M2101 | `get`, `update`, `delete` nicht mit genau einem Schlüssel | 3.5 `get` nur auf dem Schlüssel | `m2101-get` |
+| M2102 | Indexzugriff mit unbenanntem Argument | 3.3 | `m2102-unbenannt` |
+| M2103 | Rückgabetyp passt nicht zum Zugriff | 3.3 | `m2103-rueckgabe` |
+| M2104 | Indexzugriff nennt kein Präfix des Index | 3.5 echtes Präfix | `m2104-praefix` |
+| M2105 | `Seq`-Ergebnis ohne `limit` | 3.5 `limit` bei `Seq` | `m2105-limit` |
+| M2106 | Schreibzugriff in Abfrage oder `exists` | 3.5 ohne Schreibzugriff | `m2106-schreiben` |
+| M2107 | optionaler Wert in einer Bedingung | 3.5 kein Filterfeld optional | `m2107-optional` |
+| M2108 | `map` fehlt oder passt nicht zum Record | 3.3 | `m2108-map` |
+| M2109 | `limit` bei `get` oder `limit 0` | 3.3 | `m2109-limit` |
+| M2110 | Bedingung in `filter` hat keine erlaubte Form | 3.3 | `m2110-filter` |
+| M2201 | `insert` setzt nicht alle Felder | 3.5 `insert` vollständig | `m2201-insert` |
+| M2202 | `update` ändert den Schlüssel | 3.5 `update` ohne Schlüssel | `m2202-update` |
+| M2203 | `abort` ohne Namen | 3.5 `abort` mit Namen | `m2203-abort` |
+| M2204 | `auto` fehlt am Schlüssel oder steht anderswo | 3.4 | `m2204-auto` |
+| M2205 | Anweisung hat keine erlaubte Form | 3.4 | `m2205-anweisung` |
+| M2206 | Rückgabe fehlt oder ist nicht deklariert | 3.4 | `m2206-rueckgabe` |
+| M2301 | Tabelle ohne oder mit mehreren Schlüsselfeldern | 3.2 | `m2301-schluessel` |
+| M2302 | Schlüsselfeld ist nicht `u64` | 3.2 | `m2302-u64` |
+| M2303 | optionales Feld als Schlüssel oder im Index | 3.5 kein Schlüsselfeld optional | `m2303-optional` |
+| M2304 | `ref` ohne Index, der mit dem Feld beginnt | 3.5 `ref` mit Index | `m2304-ref-index` |
+| M2305 | `ref` zeigt nicht auf den Schlüssel, oder das Feld ist nicht `Id<Ziel>` | 3.2 | `m2305-ref-ziel` |
+
+## Typregeln
+
+Diese Regeln setzt `mesa-check` um. Wo das Konzept sie nicht ausdrücklich nennt, sind sie aus `todo.mesa` abgeleitet und als offene Punkte im Bericht zu S1 vermerkt.
+
+**Werttypen** sind `bool`, `i64`, `u64`, `timestamp`, `str[..N]` mit N ≥ 1, Enums und `Id<T>` mit einer Tabelle `T`, jeweils auch optional mit `?`. Sie sind erlaubt für Felder, Record-Felder, Parameter und die Rückgabe einer Transaktion. `Seq<R>` und `Option<R>` mit einem Record `R` gibt es nur als Rückgabe einer Abfrage.
+
+**Schlüssel.** Das Schlüsselfeld wird als `u64 key` deklariert. Als Wert hat es den Typ `Id<T>` der eigenen Tabelle. `get`, `update` und `delete` erwarten genau ein unbenanntes Argument vom Typ `Id<T>`. `T.insert` liefert `Id<T>`.
+
+**Zuweisung** von einem Wert des Typs S an ein Ziel des Typs Z ist erlaubt, wenn
+- S = Z gilt,
+- S = `str[..M]` und Z = `str[..N]` mit M ≤ N (sonst M2012),
+- Z = `X?` und S an `X` oder S = `Y?` an `X?` zuweisbar ist.
+
+Ein optionaler Wert passt nie in ein Pflichtziel (M2010). `Id<A>`, `Id<B>` und `u64` sind gegenseitig nicht zuweisbar (M2013).
+
+**Literale.** Zahlen passen in `u64` (0 bis 2^64 − 1), `i64` und `timestamp` (−2^63 bis 2^63 − 1), aber nie in `Id<T>` (M2013). Eine Zeichenkette passt in `str[..N]`, wenn sie höchstens N Bytes lang ist (M2011), und in ein Enum, wenn sie eine Variante nennt (M2007). `true` und `false` passen in `bool`.
+
+**Vergleiche** sind nur zwischen gleichen Typen erlaubt, wobei `str` mit beliebigen Grenzen verglichen werden kann. Optionale Werte und ganze Zeilen sind in Bedingungen nicht erlaubt (M2107, M2010). Zwei Literale zu vergleichen ist ein Fehler (M2010).
+
+**`filter`.** Jeder Vergleich hat genau ein Feld der Zeile auf einer Seite und einen Parameter oder ein Literal auf der anderen (M2110). Ein Name, der zugleich Feld und Parameter ist, ist mehrdeutig (M2008).
+
+**`map`** wählt genau die Felder des Rückgabe-Records aus, in beliebiger Reihenfolge. Jedes Feld muss an das gleichnamige Record-Feld zuweisbar sein.
+
+**Bedingungen in Transaktionen** verwenden Parameter, Variablen, Felder gelesener Zeilen (`x.feld`), `now()`, Literale und `exists(<Zugriff>)`. Ein Zugriff in `exists` ist `get` oder ein Indexzugriff und braucht kein `limit`.
+
+**Abbruchnamen** dürfen nicht `Conflict`, `ReferenceMissing` oder `ReferenceInUse` heißen. Diese drei Fehler gibt es immer (M2001).
+
+**Namensräume.** Enums, Tabellen, Records, Abfragen und Transaktionen teilen sich einen Namensraum. Felder, Indizes, Parameter und Variablen haben je Tabelle bzw. Operation einen eigenen Namensraum. `_` bindet nichts.

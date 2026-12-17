@@ -1,0 +1,183 @@
+//! Name resolution, type checking and diagnostics for Mesa.
+//!
+//! Implements the rules of section 3.5 of the MVP concept. The diagnostic
+//! codes are listed in `spec/diagnostics.md`.
+
+mod ops;
+mod schema;
+pub mod types;
+
+use mesa_syntax::Diagnostic;
+use mesa_syntax::ast::{self, Item};
+
+pub use types::*;
+
+/// A program that passed all checks.
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub schema: Schema,
+    pub files: Vec<ast::File>,
+}
+
+impl Program {
+    pub fn queries(&self) -> impl Iterator<Item = &ast::QueryDecl> {
+        self.items().filter_map(|i| match i {
+            Item::Query(q) => Some(q.as_ref()),
+            _ => None,
+        })
+    }
+
+    pub fn txns(&self) -> impl Iterator<Item = &ast::TxnDecl> {
+        self.items().filter_map(|i| match i {
+            Item::Txn(t) => Some(t.as_ref()),
+            _ => None,
+        })
+    }
+
+    fn items(&self) -> impl Iterator<Item = &Item> {
+        self.files.iter().flat_map(|f| &f.items)
+    }
+}
+
+/// Checks parsed source files. Returns all diagnostics found, in source
+/// order, if any rule is violated.
+pub fn check(files: Vec<ast::File>) -> Result<Program, Vec<Diagnostic>> {
+    let mut diags = Vec::new();
+    let names = schema::Names::collect(&files, &mut diags);
+    let schema = schema::build(&files, &names, &mut diags);
+
+    let mut ops = ops::OpChecker {
+        schema: &schema,
+        names: &names,
+        diags: &mut diags,
+    };
+    for item in files.iter().flat_map(|f| &f.items) {
+        match item {
+            Item::Query(q) => ops.query(q),
+            Item::Txn(t) => ops.txn(t),
+            _ => {}
+        }
+    }
+
+    if diags.is_empty() {
+        Ok(Program { schema, files })
+    } else {
+        diags.sort_by_key(|d| (d.primary.span.file, d.primary.span.start));
+        Err(diags)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mesa_syntax::Code;
+    use mesa_syntax::diag::codes;
+
+    const TODO: &str = include_str!("../../../examples/todo/todo.mesa");
+
+    fn run(src: &str) -> Result<Program, Vec<Diagnostic>> {
+        check(vec![mesa_syntax::parse(0, src).expect("parses")])
+    }
+
+    fn codes_of(src: &str) -> Vec<Code> {
+        run(src)
+            .expect_err("expected diagnostics")
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn todo_example_is_clean() {
+        let p = run(TODO).unwrap_or_else(|d| panic!("{d:#?}"));
+        assert_eq!(p.schema.tables.len(), 2);
+        assert_eq!(p.queries().count(), 5);
+        assert_eq!(p.txns().count(), 6);
+        let todos = p.schema.table("todos").unwrap();
+        assert_eq!(todos.fields[todos.key].ty, Ty::Id("todos".into()));
+        assert_eq!(todos.fields[1].reference.as_deref(), Some("lists"));
+    }
+
+    const BASE: &str = "
+        enum P { low, high }
+        table a { id: u64 key  name: str[..10]  index by_name(name) unique }
+        table b { id: u64 key  a_id: Id<a> ref a.id  p: P  n: i64  d: timestamp?
+                  index by_a(a_id, p) }
+        record R { id: Id<b>  p: P }
+    ";
+
+    fn with(extra: &str) -> Vec<Code> {
+        codes_of(&format!("{BASE}\n{extra}"))
+    }
+
+    #[test]
+    fn base_is_clean() {
+        run(BASE).unwrap_or_else(|d| panic!("{d:#?}"));
+    }
+
+    #[test]
+    fn ids_are_distinct() {
+        assert_eq!(
+            with("query q(x: Id<a>) -> Option<R> { b.get(x) |> map { id, p } }"),
+            vec![codes::ID_MISMATCH]
+        );
+        assert_eq!(
+            with("query q(x: u64) -> Option<R> { b.get(x) |> map { id, p } }"),
+            vec![codes::ID_MISMATCH]
+        );
+    }
+
+    #[test]
+    fn enum_literal_and_ranges() {
+        assert_eq!(
+            with(
+                "query q(x: Id<a>) -> Seq<R> { b.by_a(a_id = x, p = \"mid\") |> map { id, p } |> limit 5 }"
+            ),
+            vec![codes::UNKNOWN_VARIANT]
+        );
+        assert_eq!(
+            with(
+                "query q(x: Id<a>) -> Seq<R> { b.by_a(a_id = x) |> filter n > -9223372036854775809 |> map { id, p } |> limit 5 }"
+            ),
+            vec![codes::LITERAL_OUT_OF_RANGE]
+        );
+    }
+
+    #[test]
+    fn row_fields_in_txn() {
+        let src = format!(
+            "{BASE}\ntxn t(x: Id<b>) {{ let r = b.get(x) else abort Missing  if r.n > 3 {{ abort Big }}  b.delete(r.id) }}"
+        );
+        run(&src).unwrap_or_else(|d| panic!("{d:#?}"));
+    }
+
+    #[test]
+    fn txn_rules() {
+        assert_eq!(
+            with("txn t(x: Id<b>) { let r = b.get(x) else abort M  if r.d == 1 { abort Late } }"),
+            vec![codes::OPTIONAL_IN_CONDITION]
+        );
+        assert_eq!(
+            with("txn t(x: Id<b>) { let r = b.get(x) else abort M  if r == 1 { abort X } }"),
+            vec![codes::TYPE_MISMATCH]
+        );
+        assert_eq!(
+            with("txn t(x: Id<b>) { b.update(x) { n: 1, n: 2 } }"),
+            vec![codes::DUPLICATE_NAME]
+        );
+        assert_eq!(
+            with("txn t(x: Id<b>) { if x == x { abort Conflict } }"),
+            vec![codes::DUPLICATE_NAME]
+        );
+        assert_eq!(
+            with("txn t(x: Id<b>) -> Id<b> { b.delete(x) }"),
+            vec![codes::RETURN_MISMATCH]
+        );
+        assert_eq!(
+            with(
+                "query q(x: Id<a>) -> Seq<R> { b.by_a(a_id = x) |> filter n > 1 and now() == n |> map { id, p } |> limit 5 }"
+            ),
+            vec![codes::FILTER_FORM]
+        );
+    }
+}
