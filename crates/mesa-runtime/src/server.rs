@@ -108,3 +108,73 @@ pub fn run<S: Service, C: Clock>(config: &ServerConfig, clock: C) -> Result<(), 
     );
     serve(&socket, &dispatcher).map_err(|e| format!("{}: {e}", config.socket.display()))
 }
+
+/// The `main` of a generated server: the defaults from `mesa.toml`,
+/// overridden by `--socket`, `--data-dir` and `--map-size`.
+pub fn main<S: Service>(name: &str, defaults: ServerConfig) -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let usage = format!(
+        "Aufruf: {name} [--socket <pfad>] [--data-dir <pfad>] [--map-size <größe>]\n\n\
+         Standard: --socket {} --data-dir {} --map-size {}",
+        defaults.socket.display(),
+        defaults.data_dir.display(),
+        defaults.map_size
+    );
+    match parse_args(defaults, &args) {
+        Ok(Some(config)) => match run::<S, _>(&config, mesa_clock::SystemClock) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{name}: {message}");
+                std::process::ExitCode::from(1)
+            }
+        },
+        Ok(None) => {
+            println!("{usage}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{name}: {message}\n\n{usage}");
+            std::process::ExitCode::from(2)
+        }
+    }
+}
+
+/// The settings after the command line; `None` for `--help`.
+pub fn parse_args(
+    mut config: ServerConfig,
+    args: &[String],
+) -> Result<Option<ServerConfig>, String> {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || {
+            it.next()
+                .ok_or_else(|| format!("`{arg}` braucht einen Wert"))
+        };
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(None),
+            "--socket" => config.socket = value()?.into(),
+            "--data-dir" => config.data_dir = value()?.into(),
+            "--map-size" => {
+                let v = value()?;
+                config.map_size =
+                    parse_size(v).ok_or_else(|| format!("`{v}` ist keine Größe wie 1GiB"))?;
+            }
+            other => return Err(format!("unbekanntes Argument `{other}`")),
+        }
+    }
+    Ok(Some(config))
+}
+
+/// A size in bytes: a number, optionally followed by `KiB`, `MiB` or `GiB`.
+pub fn parse_size(s: &str) -> Option<usize> {
+    let s = s.trim();
+    let (digits, factor) = [("GiB", 1usize << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)]
+        .iter()
+        .find_map(|(suffix, f)| s.strip_suffix(suffix).map(|d| (d.trim(), *f)))
+        .unwrap_or((s, 1));
+    digits
+        .parse::<usize>()
+        .ok()?
+        .checked_mul(factor)
+        .filter(|&n| n > 0)
+}

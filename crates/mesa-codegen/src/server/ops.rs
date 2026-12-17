@@ -1,0 +1,639 @@
+//! One function per operation, its argument struct, its abort enum, and
+//! the `Service` impl with the method table.
+
+use std::collections::HashMap;
+
+use mesa_ir::lir::{self, Param, RetKind, Type};
+use mesa_ir::pir::{self, Check, Plan, QueryPlan, Source, Step, Take, TxnPlan};
+use mesa_proto::ids;
+use proc_macro2::{Ident, Literal, TokenStream};
+use quote::quote;
+
+use super::expr::{Bound, CurrentRow, Scope, key_var, row_var};
+use super::{doc, field_init, hex_u32, index_field, key_fn, method_consts, row_type, rust_type};
+use crate::CodegenError;
+use crate::names::{camel, ident, shout, snake};
+
+pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream, CodegenError> {
+    let schema = &module.schema;
+    let mut items = Vec::new();
+    let mut methods = Vec::new();
+    let mut query_arms = Vec::new();
+    let mut decode_arms = Vec::new();
+    let mut run_arms = Vec::new();
+    let mut calls = Vec::new();
+
+    for plan in &plans.ops {
+        let name = plan.name();
+        let f = snake(name);
+        let args = ident(&format!("{}Args", camel(name)));
+        let m = shout(name);
+        match plan {
+            Plan::Query(q) => {
+                items.push(args_struct(&args, &q.params));
+                items.push(query(schema, q, &args)?);
+                methods.push(quote!(method::#m => Some(MethodKind::Query)));
+                let helper = match q.take {
+                    Take::One => quote!(query_one),
+                    Take::Limit(_) => quote!(query_seq),
+                };
+                query_arms.push(quote! {
+                    method::#m => service::#helper(payload, |a: #args| #f(txn, dbs, &a))
+                });
+            }
+            Plan::Txn(t) => {
+                let variant = camel(name);
+                items.push(args_struct(&args, &t.params));
+                items.push(aborts(t));
+                items.push(txn(schema, t, &args)?);
+                methods.push(quote!(method::#m => Some(MethodKind::Txn)));
+                calls.push(quote!(#variant(#args)));
+                decode_arms.push(quote! {
+                    method::#m => service::txn_args(payload).map(|(a, c)| (TxnCall::#variant(a), c))
+                });
+                run_arms.push(quote! {
+                    TxnCall::#variant(a) => service::outcome(#f(w, dbs, a))
+                });
+            }
+        }
+    }
+
+    let consts = method_consts(module);
+    Ok(quote! {
+        #consts
+        #(#items)*
+
+        /// A decoded transaction call on its way to the writer thread.
+        pub enum TxnCall { #(#calls),* }
+
+        /// The generated part of the server, for `mesa_runtime`.
+        pub struct Server;
+
+        impl Service for Server {
+            type Dbs = Dbs;
+            type TxnCall = TxnCall;
+
+            const SPEC: StoreSpec = SPEC;
+
+            fn dbs<C: Clock>(store: &Store<C>) -> Dbs {
+                Dbs::new(store)
+            }
+
+            fn method(id: u32) -> Option<MethodKind> {
+                match id {
+                    #(#methods,)*
+                    _ => None,
+                }
+            }
+
+            fn run_query(
+                dbs: &Dbs,
+                txn: &RoTxn,
+                method: u32,
+                payload: &[u8],
+            ) -> Result<mesa_runtime::Response, RtError> {
+                match method {
+                    #(#query_arms,)*
+                    _ => Ok(service::unknown_method(method)),
+                }
+            }
+
+            fn decode_txn(method: u32, payload: &[u8]) -> Result<(TxnCall, Vec<u8>), String> {
+                match method {
+                    #(#decode_arms,)*
+                    _ => Err(String::from("keine Transaktion")),
+                }
+            }
+
+            fn run_txn(dbs: &Dbs, w: &mut Write<'_>, call: &TxnCall) -> Result<Outcome, RtError> {
+                match call {
+                    #(#run_arms,)*
+                }
+            }
+        }
+
+        /// Starts the server with the system clock.
+        pub fn run(config: &ServerConfig) -> Result<(), String> {
+            mesa_runtime::run::<Server, _>(config, mesa_runtime::SystemClock)
+        }
+    })
+}
+
+fn args_struct(name: &Ident, params: &[Param]) -> TokenStream {
+    let fields = params.iter().map(|p| {
+        let n = snake(&p.name);
+        let ty = rust_type(&p.ty);
+        quote!(pub #n: #ty)
+    });
+    let checks = params.iter().filter_map(|p| {
+        let n = snake(&p.name);
+        let label = Literal::string(&p.name);
+        match &p.ty {
+            Type::Str(max) => {
+                let max = Literal::usize_unsuffixed(*max as usize);
+                Some(quote!(service::check_str(#label, &self.#n, #max)?;))
+            }
+            Type::Opt(inner) => match inner.as_ref() {
+                Type::Str(max) => {
+                    let max = Literal::usize_unsuffixed(*max as usize);
+                    Some(quote! {
+                        if let Some(v) = &self.#n {
+                            service::check_str(#label, v, #max)?;
+                        }
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    });
+    quote! {
+        /// The parameters in order; postcard encodes them as a tuple.
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub struct #name { #(#fields),* }
+
+        impl Args for #name {
+            fn check(&self) -> Result<(), String> {
+                #(#checks)*
+                Ok(())
+            }
+        }
+    }
+}
+
+fn op_doc(plan: &dyn std::fmt::Display, origin: &lir::Origin, name: &str) -> TokenStream {
+    doc(&format!("`{origin}` ({name})\n\n```text\n{plan}```"))
+}
+
+fn query(schema: &lir::Schema, q: &QueryPlan, args: &Ident) -> Result<TokenStream, CodegenError> {
+    let name = snake(&q.name);
+    let record = schema
+        .record(&q.record)
+        .ok_or_else(|| CodegenError(format!("unbekannter Record `{}`", q.record)))?;
+    let rec = camel(&record.name);
+    let (table_name, access) = match &q.source {
+        Source::Fetch { table, .. } | Source::PrefixScan { table, .. } => (table, &q.source),
+    };
+    let table = schema
+        .table(table_name)
+        .ok_or_else(|| CodegenError(format!("unbekannte Tabelle `{table_name}`")))?;
+    let row = row_type(table_name);
+    let t = snake(table_name);
+    let plain = Scope {
+        schema,
+        params: &q.params,
+        row: None,
+        vars: HashMap::new(),
+        reader: quote!(txn),
+        may_fail: true,
+    };
+    let in_row = |may_fail| Scope {
+        schema,
+        params: &q.params,
+        row: Some(CurrentRow::new(table)),
+        vars: HashMap::new(),
+        reader: quote!(txn),
+        may_fail,
+    };
+    // The projection, over the owned row.
+    let map_scope = in_row(true);
+    let mut fields = Vec::new();
+    for fe in &q.fields {
+        let f = snake(&fe.field);
+        let v = map_scope.owned(&fe.value)?;
+        fields.push(field_init(&f, v));
+    }
+    let project = quote!(#rec { #(#fields),* });
+    let map_row = map_scope.row.as_ref().expect("set above");
+    let (map_id, map_r) = (
+        used(map_row.used_id.get(), "id"),
+        used(map_row.used_row.get(), "row"),
+    );
+
+    let returns = match q.returns.kind {
+        RetKind::Option => quote!(Option<#rec>),
+        RetKind::Seq => quote!(Rows<#rec>),
+    };
+    let body = match (access, q.take) {
+        (Source::PrefixScan { index, key, .. }, Take::Limit(n)) => {
+            let ix = index_field(table_name, index);
+            let key = plain.key(key)?;
+            let limit = Literal::usize_unsuffixed(n as usize);
+            let filter_scope = in_row(false);
+            let filter = match &q.filter {
+                Some(c) => filter_scope.cond(c)?,
+                None => quote!(true),
+            };
+            let fr = filter_scope.row.as_ref().expect("set above");
+            let (fid, frow) = (used(fr.used_id.get(), "id"), used(fr.used_row.get(), "row"));
+            quote! {
+                prefix_scan(
+                    txn,
+                    &db.#ix,
+                    &db.#t,
+                    &#key,
+                    #limit,
+                    |#fid, #frow: &#row| #filter,
+                    |#map_id, #map_r: #row| #project,
+                )
+            }
+        }
+        (Source::Fetch { key, .. }, Take::One) => {
+            let key = plain.owned(key)?;
+            let guard = match &q.filter {
+                Some(c) => {
+                    let c = in_row(true).cond(c)?;
+                    quote!(if #c)
+                }
+                None => quote!(),
+            };
+            quote! {
+                let id: u64 = #key;
+                Ok(match get_row::<#row>(txn, &db.#t, id)? {
+                    Some(row) #guard => Some(#project),
+                    _ => None,
+                })
+            }
+        }
+        _ => {
+            return Err(CodegenError(format!(
+                "`{}`: Zugriff passt nicht zur Rückgabe",
+                q.name
+            )));
+        }
+    };
+    let doc = op_doc(q, &q.origin, &q.name);
+    let a = used(uses(&body, "a"), "a");
+    Ok(quote! {
+        #doc
+        pub fn #name(txn: &RoTxn, db: &Dbs, #a: &#args) -> Result<#returns, RtError> {
+            #body
+        }
+    })
+}
+
+/// `name` if used, else `_name`, for closure parameters.
+fn used(is_used: bool, name: &str) -> Ident {
+    if is_used {
+        ident(name)
+    } else {
+        ident(&format!("_{name}"))
+    }
+}
+
+/// Whether the tokens contain the identifier `name`.
+fn uses(tokens: &TokenStream, name: &str) -> bool {
+    tokens.clone().into_iter().any(|t| match t {
+        proc_macro2::TokenTree::Ident(i) => i == name,
+        proc_macro2::TokenTree::Group(g) => uses(&g.stream(), name),
+        _ => false,
+    })
+}
+
+/// The abort enum of a transaction: its own aborts in order of first
+/// appearance, then the built-in errors.
+fn aborts(t: &TxnPlan) -> TokenStream {
+    let name = abort_enum(&t.name);
+    let mut variants = Vec::new();
+    let mut arms = Vec::new();
+    let mut add = |abort: &str, code: u32| {
+        let v = camel(abort);
+        let code = hex_u32(code);
+        let d = doc(&format!("`{abort}`"));
+        variants.push(quote!(#d #v));
+        arms.push(quote!(#name::#v => #code));
+    };
+    for a in &t.aborts {
+        add(a, ids::abort_code(a));
+    }
+    for &(a, code) in ids::BUILTIN_ABORTS {
+        if !t.aborts.iter().any(|x| x == a) {
+            add(a, code);
+        }
+    }
+    let d = doc(&format!("Why `{}` can abort.", t.name));
+    quote! {
+        #d
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum #name { #(#variants),* }
+
+        impl AbortCode for #name {
+            fn code(&self) -> u32 {
+                match self { #(#arms),* }
+            }
+        }
+    }
+}
+
+fn abort_enum(txn: &str) -> Ident {
+    ident(&format!("{}Abort", camel(txn)))
+}
+
+/// A step before the decision whether its bindings are used.
+enum Out {
+    Plain(TokenStream),
+    /// `Read` with a binding: the row and key variables are only written
+    /// if a later step uses them.
+    Read {
+        bind: String,
+        table: String,
+        key: TokenStream,
+        abort: TokenStream,
+    },
+}
+
+fn txn(schema: &lir::Schema, t: &TxnPlan, args: &Ident) -> Result<TokenStream, CodegenError> {
+    let name = snake(&t.name);
+    let aborts = abort_enum(&t.name);
+    let abort = |a: &str| {
+        let v = camel(a);
+        quote!(return Err(TxnError::Abort(#aborts::#v));)
+    };
+    let mut scope = Scope {
+        schema,
+        params: &t.params,
+        row: None,
+        vars: HashMap::new(),
+        reader: quote!(w.reader()),
+        may_fail: true,
+    };
+    let table_of = |name: &str| {
+        schema
+            .table(name)
+            .ok_or_else(|| CodegenError(format!("unbekannte Tabelle `{name}`")))
+    };
+    let mut steps = Vec::new();
+    for step in &t.steps {
+        match step {
+            Step::Read {
+                bind,
+                table,
+                key,
+                else_abort,
+            } => {
+                let key = scope.owned(key)?;
+                let ab = abort(else_abort);
+                match bind {
+                    Some(b) => {
+                        steps.push(Out::Read {
+                            bind: b.clone(),
+                            table: table.clone(),
+                            key,
+                            abort: ab,
+                        });
+                        scope.vars.insert(
+                            b.clone(),
+                            Bound::Row {
+                                table: table.clone(),
+                            },
+                        );
+                    }
+                    None => {
+                        let tb = snake(table);
+                        steps.push(Out::Plain(quote! {
+                            if !key_exists(w.reader(), &db.#tb, #key)? { #ab }
+                        }));
+                    }
+                }
+            }
+            Step::AbortIf { cond, abort: a } => {
+                let c = scope.cond(cond)?;
+                let ab = abort(a);
+                steps.push(Out::Plain(quote!(if #c { #ab })));
+            }
+            Step::Insert {
+                bind,
+                table,
+                values,
+                checks,
+            } => {
+                let def = table_of(table)?;
+                let row = row_type(table);
+                let tb = snake(table);
+                let mut fields = Vec::new();
+                for f in def.fields.iter().filter(|f| f.name != def.key) {
+                    let fe = values.iter().find(|fe| fe.field == f.name).ok_or_else(|| {
+                        CodegenError(format!("`Insert` setzt `{}.{}` nicht", table, f.name))
+                    })?;
+                    let n = snake(&f.name);
+                    let v = scope.owned(&fe.value)?;
+                    fields.push(field_init(&n, v));
+                }
+                let checks = write_checks(table, checks, &abort, false)?;
+                let insert = ident(&format!("insert_{table}"));
+                let body = quote! {
+                    let id = w.next_id(&db.#tb)?;
+                    let row = #row { #(#fields),* };
+                    #(#checks)*
+                    #insert(w, db, id, &row)?;
+                };
+                match bind {
+                    Some(b) => {
+                        let k = key_var(b);
+                        steps.push(Out::Plain(quote!(let #k: u64 = { #body id };)));
+                        scope.vars.insert(
+                            b.clone(),
+                            Bound::Id {
+                                table: table.clone(),
+                            },
+                        );
+                    }
+                    None => steps.push(Out::Plain(quote!({ #body }))),
+                }
+            }
+            Step::Update {
+                table,
+                key,
+                set,
+                checks,
+                reindex,
+            } => {
+                let def = table_of(table)?;
+                let row = row_type(table);
+                let tb = snake(table);
+                let key = scope.owned(key)?;
+                let mut sets = Vec::new();
+                for fe in set {
+                    let n = snake(&fe.field);
+                    let v = scope.owned(&fe.value)?;
+                    sets.push(quote!(row.#n = #v;));
+                }
+                let checks = write_checks(table, checks, &abort, true)?;
+                let mut moves = Vec::new();
+                for ixn in reindex {
+                    let ix = def.index(ixn).ok_or_else(|| {
+                        CodegenError(format!("unbekannter Index `{table}.{ixn}`"))
+                    })?;
+                    let f = index_field(table, ixn);
+                    let k = key_fn(table, ixn);
+                    let mv = if ix.unique {
+                        quote! {
+                            w.unique_remove(&db.#f, &old_key)?;
+                            w.unique_put(&db.#f, &new_key, id)?;
+                        }
+                    } else {
+                        quote! {
+                            w.index_remove(&db.#f, &old_key, id)?;
+                            w.index_put(&db.#f, &new_key, id)?;
+                        }
+                    };
+                    moves.push(quote! {
+                        let (old_key, new_key) = (#k(id, &old), #k(id, &row));
+                        if old_key != new_key { #mv }
+                    });
+                }
+                let missing = Literal::string(&format!("`update` auf fehlende Zeile in `{table}`"));
+                steps.push(Out::Plain(quote! {
+                    {
+                        let id: u64 = #key;
+                        let old: #row = w
+                            .get_row(&db.#tb, id)?
+                            .ok_or_else(|| RtError::Corrupt(String::from(#missing)))?;
+                        let mut row = old.clone();
+                        #(#sets)*
+                        #(#checks)*
+                        #(#moves)*
+                        w.put_row(&db.#tb, id, &row)?;
+                    }
+                }));
+            }
+            Step::Delete { table, key, checks } => {
+                let row = row_type(table);
+                let tb = snake(table);
+                let key = scope.owned(key)?;
+                let mut guards = Vec::new();
+                for c in checks {
+                    let Check::NoRefs {
+                        table: other,
+                        index,
+                        ..
+                    } = c
+                    else {
+                        return Err(CodegenError(format!("Prüfung {c:?} beim Löschen")));
+                    };
+                    let ix = index_field(other, index);
+                    let ab = abort("ReferenceInUse");
+                    if other == table {
+                        // A row may refer to itself; only other rows count.
+                        let ot = snake(other);
+                        let orow = row_type(other);
+                        guards.push(quote! {
+                            if prefix_scan(
+                                w.reader(), &db.#ix, &db.#ot, &KeyBuf::new().id(id), 0,
+                                |rid, _: &#orow| rid != id, |_, _: #orow| (),
+                            )?.truncated { #ab }
+                        });
+                    } else {
+                        guards.push(quote! {
+                            if prefix_exists(w.reader(), &db.#ix, &KeyBuf::new().id(id))? { #ab }
+                        });
+                    }
+                }
+                let delete = ident(&format!("delete_{table}"));
+                let missing = Literal::string(&format!("`delete` auf fehlende Zeile in `{table}`"));
+                steps.push(Out::Plain(quote! {
+                    {
+                        let id: u64 = #key;
+                        let old: #row = w
+                            .get_row(&db.#tb, id)?
+                            .ok_or_else(|| RtError::Corrupt(String::from(#missing)))?;
+                        #(#guards)*
+                        #delete(w, db, id, &old)?;
+                    }
+                }));
+            }
+        }
+    }
+    let ret = match &t.ret {
+        Some(e) => scope.owned(e)?,
+        None => quote!(()),
+    };
+    let returns = match &t.returns {
+        Some(ty) => rust_type(ty),
+        None => quote!(()),
+    };
+
+    // Write the reads, now that it is known which bindings are used.
+    let mut body: Vec<TokenStream> = Vec::new();
+    let mut rest = quote!(#ret);
+    for out in steps.into_iter().rev() {
+        let ts = match out {
+            Out::Plain(ts) => ts,
+            Out::Read {
+                bind,
+                table,
+                key,
+                abort: ab,
+            } => {
+                let (r, k) = (row_var(&bind), key_var(&bind));
+                let tb = snake(&table);
+                let row = row_type(&table);
+                match (uses(&rest, &r.to_string()), uses(&rest, &k.to_string())) {
+                    (true, _) => quote! {
+                        let #k: u64 = #key;
+                        let Some(#r) = w.get_row::<#row>(&db.#tb, #k)? else { #ab };
+                    },
+                    (false, true) => quote! {
+                        let #k: u64 = #key;
+                        if !key_exists(w.reader(), &db.#tb, #k)? { #ab }
+                    },
+                    (false, false) => quote! {
+                        if !key_exists(w.reader(), &db.#tb, #key)? { #ab }
+                    },
+                }
+            }
+        };
+        rest = quote!(#ts #rest);
+        body.push(ts);
+    }
+    body.reverse();
+    let all = quote!(#(#body)* #ret);
+    let a = used(uses(&all, "a"), "a");
+    let doc = op_doc(t, &t.origin, &t.name);
+    Ok(quote! {
+        #doc
+        pub fn #name(w: &mut Write<'_>, db: &Dbs, #a: &#args) -> Result<#returns, TxnError<#aborts>> {
+            #(#body)*
+            Ok(#ret)
+        }
+    })
+}
+
+/// The checks of an insert or update, over `row` with key `id`.
+fn write_checks(
+    table: &str,
+    checks: &[Check],
+    abort: &dyn Fn(&str) -> TokenStream,
+    update: bool,
+) -> Result<Vec<TokenStream>, CodegenError> {
+    checks
+        .iter()
+        .map(|c| {
+            Ok(match c {
+                Check::RefExists { field, target } => {
+                    let f = snake(field);
+                    let tt = snake(target);
+                    let ab = abort("ReferenceMissing");
+                    quote!(if !key_exists(w.reader(), &db.#tt, row.#f)? { #ab })
+                }
+                Check::UniqueFree { index } => {
+                    let ix = index_field(table, index);
+                    let k = key_fn(table, index);
+                    let ab = abort("Conflict");
+                    if update {
+                        quote! {
+                            if let Some(other) = w.unique_get(&db.#ix, &#k(id, &row))? {
+                                if other != id { #ab }
+                            }
+                        }
+                    } else {
+                        quote!(if w.unique_get(&db.#ix, &#k(id, &row))?.is_some() { #ab })
+                    }
+                }
+                Check::NoRefs { .. } => {
+                    return Err(CodegenError("`NoRefs` außerhalb von `Delete`".into()));
+                }
+            })
+        })
+        .collect()
+}

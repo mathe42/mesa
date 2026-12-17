@@ -1,0 +1,17 @@
+[package]
+name = "mesa-codegen"
+description = "Code generation: a Rust server and a typed Rust client from L-IR and P-IR"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mesa-ir.workspace = true
+mesa-proto = { workspace = true, features = ["api"] }
+quote = "1"
+proc-macro2 = "1"
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing"] }
+prettyplease = "0.3"
+
+[lints]
+workspace = true

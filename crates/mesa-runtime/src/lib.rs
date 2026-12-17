@@ -32,7 +32,7 @@ mod transport;
 pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher};
 pub use env::open_env;
 pub use error::{RtError, TxnError};
-pub use server::{ServerConfig, run, serve, serve_connection};
+pub use server::{ServerConfig, main, parse_args, parse_size, run, serve, serve_connection};
 pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
     FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, Rows, ScanIndex, Store, StoreSpec, Table,
@@ -43,6 +43,13 @@ pub use store::{
 pub use transport::{
     Connection, MAX_SOCKET_PATH, Peer, Transport, UnixSocket, check_socket_path, connect,
 };
+
+/// The clock of a server: generated code needs no direct dependency.
+pub use mesa_clock::{Clock, SystemClock};
+/// Key building for generated code (`spec/keys.md`).
+pub use mesa_codec::key::KeyBuf;
+/// A response as the generated `Service` returns it.
+pub use mesa_proto::frame::Response;
 
 /// The read transaction handed to read building blocks.
 pub use heed::RoTxn;

@@ -459,3 +459,44 @@ fn socket_path_length_is_checked_at_start() {
     assert!(err.contains("Socketpfad"), "{err}");
     assert!(!Path::new("unused").exists(), "nothing was opened");
 }
+
+#[test]
+fn command_line_overrides_the_defaults() {
+    let defaults = mesa_runtime::ServerConfig {
+        socket: "./run/todo.sock".into(),
+        data_dir: "./data".into(),
+        map_size: 1 << 30,
+        max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
+    };
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let c = mesa_runtime::parse_args(defaults.clone(), &args(&[]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(c, defaults);
+    let c = mesa_runtime::parse_args(
+        defaults.clone(),
+        &args(&[
+            "--socket",
+            "s.sock",
+            "--map-size",
+            "64MiB",
+            "--data-dir",
+            "d",
+        ]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(c.socket, Path::new("s.sock"));
+    assert_eq!(c.data_dir, Path::new("d"));
+    assert_eq!(c.map_size, 64 << 20);
+    assert_eq!(
+        mesa_runtime::parse_args(defaults.clone(), &args(&["--help"])).unwrap(),
+        None
+    );
+    assert!(mesa_runtime::parse_args(defaults.clone(), &args(&["--socket"])).is_err());
+    assert!(mesa_runtime::parse_args(defaults.clone(), &args(&["--map-size", "1TB"])).is_err());
+    assert!(mesa_runtime::parse_args(defaults, &args(&["--port", "1"])).is_err());
+    assert_eq!(mesa_runtime::parse_size("1GiB"), Some(1 << 30));
+    assert_eq!(mesa_runtime::parse_size("4096"), Some(4096));
+    assert_eq!(mesa_runtime::parse_size("0"), None);
+}
