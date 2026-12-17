@@ -5,4 +5,5 @@
 //! later P-IR and code generation). Its format and meaning are specified in
 //! `spec/semantics.md`.
 
+pub mod digest;
 pub mod lir;

@@ -1,0 +1,135 @@
+use super::*;
+use crate::lir::{Enum, Field, Index, Module, Record, RecordField, Table, Type};
+
+fn todo() -> Schema {
+    Module::from_json(include_str!("../../../../tests/lir/todo.lir.json"))
+        .expect("the golden L-IR loads")
+        .schema
+}
+
+/// A small schema; `spec/storage.md` shows its canonical form and digest.
+fn small() -> Schema {
+    Schema {
+        enums: vec![Enum {
+            name: "Color".into(),
+            variants: vec!["red".into(), "green".into()],
+        }],
+        tables: vec![Table {
+            name: "items".into(),
+            key: "id".into(),
+            fields: vec![
+                Field {
+                    name: "id".into(),
+                    ty: Type::Id("items".into()),
+                    reference: None,
+                },
+                Field {
+                    name: "name".into(),
+                    ty: Type::Str(20),
+                    reference: None,
+                },
+                Field {
+                    name: "color".into(),
+                    ty: Type::Opt(Box::new(Type::Enum("Color".into()))),
+                    reference: None,
+                },
+            ],
+            indexes: vec![Index {
+                name: "by_name".into(),
+                fields: vec!["name".into()],
+                unique: true,
+            }],
+        }],
+        records: vec![],
+    }
+}
+
+#[test]
+fn example_from_the_spec() {
+    assert_eq!(
+        canonical_schema(&small()),
+        r#"{"enums":[{"name":"Color","variants":["red","green"]}],"tables":[{"name":"items","key":"id","fields":[{"name":"id","ty":"Id<items>","ref":null},{"name":"name","ty":"str[..20]","ref":null},{"name":"color","ty":"Color?","ref":null}],"indexes":[{"name":"by_name","fields":["name"],"unique":true}]}]}"#
+    );
+    assert_eq!(
+        hex(&schema_digest(&small())),
+        "313934a6efb49fae9d6f42ea4ec1911d189e18d27c25186d752ead11eff30824"
+    );
+}
+
+/// Cross-checked with an independent Python script over
+/// `tests/lir/todo.lir.json`. A change here means every TODO database
+/// refuses to open.
+#[test]
+fn todo_digest_is_pinned() {
+    assert_eq!(
+        hex(&schema_digest(&todo())),
+        "b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82"
+    );
+}
+
+#[test]
+fn sha256_is_sha256() {
+    // FIPS 180-2, "abc".
+    let d: [u8; 32] = Sha256::digest(b"abc").into();
+    assert_eq!(
+        hex(&d),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+/// What does not reach storage does not change the digest.
+#[test]
+fn order_of_declarations_and_records_do_not_matter() {
+    let base = schema_digest(&todo());
+    let mut s = todo();
+    s.tables.reverse();
+    s.enums.reverse();
+    for t in &mut s.tables {
+        t.indexes.reverse();
+    }
+    s.records.push(Record {
+        name: "Extra".into(),
+        fields: vec![RecordField {
+            name: "x".into(),
+            ty: Type::Bool,
+        }],
+    });
+    s.records.reverse();
+    assert_eq!(schema_digest(&s), base);
+}
+
+/// What reaches storage changes the digest.
+#[test]
+fn stored_shape_matters() {
+    let base = schema_digest(&todo());
+    let changed = |f: &dyn Fn(&mut Schema)| {
+        let mut s = todo();
+        f(&mut s);
+        assert_ne!(schema_digest(&s), base);
+    };
+    let todos =
+        |s: &mut Schema| -> usize { s.tables.iter().position(|t| t.name == "todos").unwrap() };
+    changed(&|s| {
+        let t = todos(s);
+        s.tables[t].fields.swap(2, 3);
+    });
+    changed(&|s| s.enums[0].variants.swap(0, 1));
+    changed(&|s| s.enums[0].variants.push("urgent".into()));
+    changed(&|s| {
+        let t = todos(s);
+        s.tables[t].fields[2].ty = Type::Str(201);
+    });
+    changed(&|s| {
+        let t = todos(s);
+        s.tables[t].indexes[0].unique = true;
+    });
+    changed(&|s| {
+        let t = todos(s);
+        s.tables[t].indexes[0].fields.pop();
+    });
+    changed(&|s| {
+        let t = todos(s);
+        s.tables[t].fields[1].reference = None;
+    });
+    changed(&|s| s.tables[0].name.push('x'));
+}
