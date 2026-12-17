@@ -44,6 +44,25 @@ impl RequestId {
     /// The request ID of a query.
     pub const NONE: RequestId = RequestId([0; 16]);
 
+    /// A new request ID: a UUID version 7 (RFC 9562), 48 bits of Unix
+    /// milliseconds and 74 random bits. Never all zeros.
+    ///
+    /// # Panics
+    ///
+    /// If the system has no random source.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> RequestId {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b[6..]).expect("a random source for request IDs");
+        b[..6].copy_from_slice(&millis.to_be_bytes()[2..]);
+        b[6] = 0x70 | (b[6] & 0x0f);
+        b[8] = 0x80 | (b[8] & 0x3f);
+        RequestId(b)
+    }
+
     pub fn is_none(&self) -> bool {
         self.0 == [0; 16]
     }

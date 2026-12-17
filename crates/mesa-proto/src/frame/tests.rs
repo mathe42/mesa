@@ -158,3 +158,24 @@ fn request_id_display() {
     );
     assert!(RequestId::NONE.is_none());
 }
+
+#[test]
+fn new_request_ids_are_uuid_v7_and_distinct() {
+    let a = RequestId::new();
+    let b = RequestId::new();
+    assert_ne!(a, b);
+    for id in [a, b] {
+        assert!(!id.is_none());
+        assert_eq!(id.0[6] >> 4, 7, "version 7");
+        assert_eq!(id.0[8] >> 6, 0b10, "RFC 9562 variant");
+    }
+    let millis = u64::from_be_bytes([0, 0, a.0[0], a.0[1], a.0[2], a.0[3], a.0[4], a.0[5]]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    assert!(
+        now - millis < 60_000,
+        "the time of creation in the first 48 bits"
+    );
+}

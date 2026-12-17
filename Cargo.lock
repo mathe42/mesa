@@ -505,6 +505,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesa-client"
+version = "0.1.0"
+dependencies = [
+ "mesa-proto",
+ "serde",
+ "tempfile",
+ "uds_windows",
+]
+
+[[package]]
 name = "mesa-clock"
 version = "0.1.0"
 
@@ -532,6 +542,7 @@ dependencies = [
 name = "mesa-proto"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "postcard",
  "proptest",
  "serde",

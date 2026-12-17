@@ -8,8 +8,9 @@
 //! - [`frame`]: request and response headers, status and error codes;
 //! - [`ids`]: method IDs and abort codes;
 //! - [`payload`]: postcard payloads and the fingerprint of parameters;
-//! - [`api`]: the model of `api.json`.
+//! - `api` (feature `api`): the model of `api.json`.
 
+#[cfg(any(feature = "api", test))]
 pub mod api;
 pub mod frame;
 pub mod ids;
