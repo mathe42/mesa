@@ -1,6 +1,6 @@
 # Semantik der MVP-Bausteine
 
-Stand: S2, L-IR v1, MVP-Konzept 0.3, ADR 0010.
+Stand: S3, L-IR v1, MVP-Konzept 0.3, ADR 0010 und 0013.
 
 Dieses Dokument legt fest, was jede Abfrage und jede Transaktion bedeutet. Es beschreibt die Bedeutung über der L-IR, weil sie die feste Grenze zwischen Frontend und allem dahinter ist (Konzept, Abschnitte 5 und 11). Der Referenzinterpreter `mesa-ref` setzt dieses Dokument wörtlich und ohne Optimierung um. Der generierte Server muss in S4 dieselben Ergebnisse liefern (Differentialtest). Widersprechen sich Dokument und Interpreter, ist das ein Fehler in einem von beiden und wird geklärt, nicht still angepasst.
 
@@ -19,7 +19,7 @@ Die Beispiele stammen aus `examples/todo/todo.mesa`. `mesa explain <op>` zeigt d
 | `Id<T>` | ein 64-Bit-Schlüssel der Tabelle `T` | numerisch nach dem 64-Bit-Wert |
 | `T?` | `none` oder `some(v)` mit `v : T` | wird nie verglichen |
 
-- Die Ordnung jedes Typs ist dieselbe wie die seiner Schlüsselkodierung (Konzept, Abschnitt 7). Deshalb ist die Reihenfolge eines Indexzugriffs dieselbe, ob ein Interpreter sortiert oder der Server einen Index durchläuft.
+- Die Ordnung jedes Typs ist dieselbe wie die seiner Schlüsselkodierung (Konzept, Abschnitt 7, und `spec/keys.md`). Deshalb ist die Reihenfolge eines Indexzugriffs dieselbe, ob ein Interpreter sortiert oder der Server einen Index durchläuft.
 - Zwei Werte sind gleich, wenn keiner kleiner ist als der andere.
 - **Zeichenketten werden nicht normalisiert** (ADR 0010). Der Bauplan verlangt NFC beim Schreiben, das MVP nicht: `"é"` als ein Zeichen und als `e` mit Akzent sind verschiedene Werte. Die Längengrenze gilt für die Bytes, wie sie übergeben werden.
 - Optionale Werte kommen in Schlüsseln, Indizes und Bedingungen nicht vor (M2107, M2303). Gespeichert und zurückgegeben werden sie unverändert.
@@ -172,7 +172,7 @@ Die Nummerierung im Protokoll legt S4 fest.
 
 ### 5.4 Schlüsselvergabe
 
-`auto` bildet den Zählerstand über eine umkehrbare Permutation auf einen 64-Bit-Schlüssel ab (ADR 0006). Der Zähler beginnt bei 0, der erste Schlüssel einer Tabelle gehört zum Zählerstand 1. Ein Abbruch setzt den Zähler mit zurück. Die Permutation selbst legt `spec/keys.md` in S3 fest. Bis dahin nimmt der Referenzinterpreter eine Abbildung über die Nahtstelle `IdScheme` entgegen. Seine Tests nutzen eine absichtlich nicht monotone Testabbildung, damit kein Test von der Einfügereihenfolge der Schlüssel abhängt.
+`auto` bildet den Zählerstand über eine umkehrbare Permutation auf einen 64-Bit-Schlüssel ab (ADR 0006). Der Zähler beginnt bei 0, der erste Schlüssel einer Tabelle gehört zum Zählerstand 1. Ein Abbruch setzt den Zähler mit zurück. Die Permutation legt `spec/keys.md` fest, Abschnitt 2: ein Feistel-Netz über SipHash-2-4 mit einem Schlüssel je Tabelle. Der Referenzinterpreter nimmt die Abbildung über die Nahtstelle `IdScheme` entgegen. Seine eigenen Tests nutzen eine absichtlich nicht monotone Testabbildung, damit kein Test von der Einfügereihenfolge der Schlüssel abhängt. Der Vergleich mit der Laufzeit setzt dieselbe Permutation ein wie die Datenbank.
 
 ## 6. Aufrufe
 
@@ -192,9 +192,9 @@ Die Szenarien in `crates/mesa-ref/tests/` führen diese und weitere Fälle mit e
 
 ## 8. Was später festgelegt wird
 
+Schlüsselkodierung und Permutation stehen seit S3 in `spec/keys.md`, Speicherlayout, Katalog und Zeilenformat in `spec/storage.md`.
+
 | Thema | Schritt |
 | --- | --- |
-| Schlüsselkodierung und Permutation für `auto` (`spec/keys.md`) | S3 |
-| Speicherlayout, Katalog, Werte mit Formatbyte | S3 |
 | Nummern der Abbruchcodes, Fehler bei ungültigen Argumenten, Wiederholungsschutz | S4, S5 |
 | P-IR und ihre Absenkung aus der L-IR | S4 |
