@@ -11,7 +11,7 @@ use crate::{CallError, State};
 /// numbers by value, `false < true`, enums by declaration order, strings
 /// bytewise, keys by their 64-bit value. Optional values are never
 /// compared (M2107, M2303).
-pub(crate) fn compare(schema: &Schema, a: &Value, b: &Value) -> Ordering {
+pub fn compare(schema: &Schema, a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::I64(x), Value::I64(y)) | (Value::Timestamp(x), Value::Timestamp(y)) => x.cmp(y),

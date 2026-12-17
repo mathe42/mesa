@@ -19,6 +19,8 @@ use mesa_ir::lir::{Module, Op, Type, Value};
 
 use mesa_clock::{Clock, next_time};
 
+pub use value::compare;
+
 /// Maps the counter of a table to the key handed out by `auto`.
 ///
 /// The stored permutation comes with `mesa-codec` in S3; the differential
