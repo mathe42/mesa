@@ -46,6 +46,8 @@ Der Test `request_header_golden_bytes` in `crates/mesa-proto/src/frame/tests.rs`
 5. `txn` mit Vorgangs-ID 0 oder `query` mit einer Vorgangs-ID ungleich 0: `Error(BadHeader)`. Die Nutzlast wird gelesen und verworfen, die Verbindung bleibt offen.
 6. Nutzlast lässt sich nicht dekodieren oder verletzt ihre Typen: `Error(BadPayload)` (Abschnitt 4).
 
+In den Fällen 2 und 3 schließt der Server zuerst seine Schreibseite und verwirft, was vom Rest der Anfrage noch kommt (höchstens 1 s und 16 MiB lang), bevor er die Verbindung ganz schließt; so geht die Antwort nicht verloren. Der Client betrachtet die Verbindung nach diesen beiden Fehlern als beendet und wartet nicht auf ihr Ende, weil das unter Windows nicht immer ankommt (ADR 0014, B1).
+
 Erst danach läuft die Operation. In den Fällen 2 bis 6 läuft nichts, die Uhr wird nicht gelesen, und `_requests` erhält keinen Eintrag.
 
 **Obergrenze der Nutzlast.** Sie ist eine Einstellung des Servers, nicht Teil des Rahmenformats; das Längenfeld hat immer 4 Bytes. Im MVP ist sie fest 1 MiB. Später wird sie über `[server] max_request` in `mesa.toml` einstellbar, ohne dass sich am Protokoll etwas ändert.

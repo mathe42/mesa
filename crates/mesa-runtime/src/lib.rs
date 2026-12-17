@@ -6,27 +6,42 @@
 //! - [`Store`]: the LMDB environment with the layout of `spec/storage.md`,
 //!   created or checked against the schema on open, with its catalog
 //!   (format version, schema digest, `auto` counters and keys, last time);
-//! - [`Store::read`] and [`Store::write`]: transactions. A write reads the
-//!   clock once, makes its time strictly monotone, and commits rows,
-//!   counters and time together or not at all;
+//! - [`Store::read`], [`Store::write`] and [`Store::execute`]:
+//!   transactions. A write reads the clock once, makes its time strictly
+//!   monotone, and commits rows, counters and time together or not at
+//!   all; `execute` adds the replay protection of `_requests`;
 //! - [`prefix_scan`] (with filter, over `i/` and `iu/` indexes),
 //!   [`prefix_exists`], [`key_exists`], [`get_row`] and the methods of
 //!   [`Write`]: table and index access with the key encoding of
 //!   `mesa-codec`.
 //!
-//! Threads, sockets and the protocol come in S4. [`Store::write`] is the
-//! place the writer thread will call.
+//! - [`Service`]: the seam to generated code, with the generic glue its
+//!   method table calls ([`service`]);
+//! - [`Dispatcher`]: header checks, queries in the calling thread, the
+//!   writer thread for transactions; independent of the transport;
+//! - [`Transport`], [`UnixSocket`] and [`run`]: the socket server.
 
+mod dispatch;
 mod env;
 mod error;
+mod server;
+pub mod service;
 mod store;
+mod transport;
 
+pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher};
 pub use env::open_env;
 pub use error::{RtError, TxnError};
+pub use server::{ServerConfig, run, serve, serve_connection};
+pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
     FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, Rows, ScanIndex, Store, StoreSpec, Table,
     TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan,
     table_rows, unique_entries,
+};
+
+pub use transport::{
+    Connection, MAX_SOCKET_PATH, Peer, Transport, UnixSocket, check_socket_path, connect,
 };
 
 /// The read transaction handed to read building blocks.

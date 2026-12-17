@@ -63,6 +63,10 @@ query open_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool
 - **`uds_windows` 1.2:** nur unter Windows, in `mesa-runtime` und `mesa-client` (ADR 0011).
 - **`object` 0.41:** nur als Testabhängigkeit unter Windows, für den Nachweis, dass `todo-server.exe` keine dynamische C-Laufzeit importiert.
 
+## Befunde beim Bau
+
+- **B1 – Verbindungsende unter Windows (AF_UNIX):** Schließt eine Seite die Verbindung ordentlich, erfährt ein blockierter Leser auf der anderen Seite das nicht immer (im Versuch etwa 1 von 1000 bis 3000 Verbindungen; ein Abbruch mit ungelesenen Daten kommt dagegen immer an, verwirft dann aber auch die schon gesendete Antwort). Zurückhaltende Lösung: Nach `BadHeader` und `LimitExceeded` schreibt der Server die Antwort, schließt die Schreibseite und liest den Rest der Anfrage noch höchstens 1 s und 16 MiB lang, bevor er schließt. So kommt die Antwort an. Ein Client darf sich nicht auf das Verbindungsende verlassen: Nach diesen beiden Fehlern gilt die Verbindung als beendet (spec/protocol.md, 2.1). Folge für den Server: ein Verbindungsthread, dessen Gegenstelle verschwunden ist, kann unter Windows selten hängen bleiben. Eine Leerlaufzeit je Verbindung wäre die Abhilfe; sie ist nicht gebaut, weil das MVP-Konzept sie nicht verlangt.
+
 ## Folgen
 
 Werden beim Bau ergänzt.

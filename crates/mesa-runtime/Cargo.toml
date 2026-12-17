@@ -1,6 +1,6 @@
 [package]
 name = "mesa-runtime"
-description = "Runtime of generated Mesa servers: LMDB environment, catalog and storage building blocks"
+description = "Runtime of generated Mesa servers: LMDB storage, building blocks, dispatch, writer thread and socket server"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,6 +12,9 @@ mesa-proto.workspace = true
 heed.workspace = true
 getrandom.workspace = true
 serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uds_windows.workspace = true
 
 [dev-dependencies]
 mesa-syntax.workspace = true

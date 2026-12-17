@@ -226,6 +226,10 @@ impl<C: Clock> Store<C> {
         })
     }
 
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
+    }
+
     pub fn table(&self, name: &'static str) -> Option<Table> {
         Some(Table {
             name,

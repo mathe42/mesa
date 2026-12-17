@@ -1,0 +1,204 @@
+//! Dispatch of calls, independent of the transport (concept, section 6;
+//! ADR 0004): header checks, the method table, queries in a read
+//! transaction of the calling thread, transactions over a channel to the
+//! single writer thread, which commits each synchronously.
+
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use mesa_clock::Clock;
+use mesa_proto::frame::{
+    ErrorCode, HeaderError, REQUEST_HEADER_LEN, RequestHeader, RequestId, Response,
+};
+use mesa_proto::payload;
+
+use crate::service::{MethodKind, Service, unknown_method};
+use crate::{RtError, Store};
+
+/// The largest request payload the server accepts unless configured
+/// otherwise: 1 MiB. A setting of the server, not part of the frame format
+/// (`spec/protocol.md`, section 2.1); later `[server] max_request`.
+pub const DEFAULT_MAX_REQUEST: u32 = 1 << 20;
+
+/// A transaction on its way to the writer thread.
+struct Job<S: Service> {
+    request_id: RequestId,
+    method: u32,
+    fingerprint: [u8; 32],
+    call: S::TxnCall,
+    reply: mpsc::SyncSender<Result<Response, RtError>>,
+}
+
+/// What to do with the connection after a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    /// Read the payload (if not yet read) and go on.
+    Continue,
+    /// Answer, then close: the rest of the stream cannot be trusted.
+    Close,
+}
+
+/// The result of checking a request header.
+pub enum Checked {
+    /// Read `len` payload bytes and call [`Dispatcher::call`].
+    Call(RequestHeader),
+    /// Answer this, then close the connection.
+    Refuse(Response),
+    /// Not a Mesa frame: close without an answer.
+    Drop,
+}
+
+/// Dispatches calls to the generated functions. Cheap to clone: one per
+/// connection thread.
+pub struct Dispatcher<S: Service> {
+    env: heed::Env,
+    dbs: Arc<S::Dbs>,
+    writer: mpsc::Sender<Job<S>>,
+    max_request: u32,
+}
+
+impl<S: Service> Clone for Dispatcher<S> {
+    fn clone(&self) -> Self {
+        Dispatcher {
+            env: self.env.clone(),
+            dbs: Arc::clone(&self.dbs),
+            writer: self.writer.clone(),
+            max_request: self.max_request,
+        }
+    }
+}
+
+impl<S: Service> Dispatcher<S> {
+    /// Starts the writer thread, which takes the store. It runs until the
+    /// last clone of the dispatcher is dropped; join the handle to wait
+    /// for the last commit.
+    pub fn start<C: Clock>(store: Store<C>, max_request: u32) -> (Self, JoinHandle<()>) {
+        let dbs = Arc::new(S::dbs(&store));
+        let env = store.env().clone();
+        let (tx, rx) = mpsc::channel::<Job<S>>();
+        let writer_dbs = Arc::clone(&dbs);
+        let handle = std::thread::Builder::new()
+            .name("mesa-writer".into())
+            .spawn(move || writer::<S, C>(store, &writer_dbs, rx))
+            .expect("the writer thread starts");
+        (
+            Dispatcher {
+                env,
+                dbs,
+                writer: tx,
+                max_request,
+            },
+            handle,
+        )
+    }
+
+    /// Checks a request header in the order of `spec/protocol.md`,
+    /// section 2.1: magic, version, flags, session ID, length.
+    pub fn check_header(&self, head: &[u8; REQUEST_HEADER_LEN]) -> Checked {
+        match RequestHeader::decode(head) {
+            Err(HeaderError::Magic(_)) => Checked::Drop,
+            Err(e) => Checked::Refuse(Response::error(ErrorCode::BadHeader, e.to_string())),
+            Ok(h) if h.len > self.max_request => Checked::Refuse(Response::error(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "die Nutzlast hat {} Bytes, der Server nimmt höchstens {}",
+                    h.len, self.max_request
+                ),
+            )),
+            Ok(h) => Checked::Call(h),
+        }
+    }
+
+    /// Runs one call whose header passed [`Dispatcher::check_header`].
+    pub fn call(&self, header: &RequestHeader, payload: &[u8]) -> Response {
+        let Some(kind) = S::method(header.method) else {
+            return unknown_method(header.method);
+        };
+        match (kind, header.request_id.is_none()) {
+            (MethodKind::Query, false) => {
+                return Response::error(
+                    ErrorCode::BadHeader,
+                    "eine Abfrage trägt keine Vorgangs-ID",
+                );
+            }
+            (MethodKind::Txn, true) => {
+                return Response::error(
+                    ErrorCode::BadHeader,
+                    "eine Transaktion braucht eine Vorgangs-ID",
+                );
+            }
+            _ => {}
+        }
+        let result = match kind {
+            MethodKind::Query => self.query(header.method, payload),
+            MethodKind::Txn => self.txn(header, payload),
+        };
+        result.unwrap_or_else(|e| {
+            eprintln!("mesa: interner Fehler: {e}");
+            Response::error(ErrorCode::Internal, e.to_string())
+        })
+    }
+
+    /// A whole request frame in, a whole response frame out: the
+    /// transport-free form of a connection, for a client in the same
+    /// process.
+    pub fn exchange(&self, frame: &[u8]) -> (Vec<u8>, After) {
+        let Some(head) = frame.get(..REQUEST_HEADER_LEN) else {
+            return (Vec::new(), After::Close);
+        };
+        let head: &[u8; REQUEST_HEADER_LEN] = head.try_into().expect("40 bytes");
+        match self.check_header(head) {
+            Checked::Drop => (Vec::new(), After::Close),
+            Checked::Refuse(r) => (r.to_frame(), After::Close),
+            Checked::Call(h) => {
+                let payload = &frame[REQUEST_HEADER_LEN..];
+                if payload.len() != h.len as usize {
+                    return (Vec::new(), After::Close);
+                }
+                (self.call(&h, payload).to_frame(), After::Continue)
+            }
+        }
+    }
+
+    fn query(&self, method: u32, payload: &[u8]) -> Result<Response, RtError> {
+        let txn = self.env.read_txn()?;
+        S::run_query(&self.dbs, &txn, method, payload)
+    }
+
+    fn txn(&self, header: &RequestHeader, payload: &[u8]) -> Result<Response, RtError> {
+        let (call, canonical) = match S::decode_txn(header.method, payload) {
+            Ok(decoded) => decoded,
+            Err(message) => return Ok(Response::error(ErrorCode::BadPayload, message)),
+        };
+        let (reply, answer) = mpsc::sync_channel(1);
+        let job = Job {
+            request_id: header.request_id,
+            method: header.method,
+            fingerprint: payload::fingerprint(&canonical),
+            call,
+            reply,
+        };
+        if self.writer.send(job).is_err() {
+            return Err(RtError::Corrupt(
+                "der Schreibthread läuft nicht mehr".into(),
+            ));
+        }
+        answer
+            .recv()
+            .map_err(|_| RtError::Corrupt("der Schreibthread hat nicht geantwortet".into()))?
+    }
+}
+
+/// The writer thread: one transaction after the other, each committed
+/// synchronously before it answers. Group commit and the change stream
+/// will come here.
+fn writer<S: Service, C: Clock>(mut store: Store<C>, dbs: &S::Dbs, jobs: mpsc::Receiver<Job<S>>) {
+    for job in jobs {
+        let result = store.execute(&job.request_id, job.method, &job.fingerprint, |w| {
+            S::run_txn(dbs, w, &job.call)
+        });
+        // The caller may have gone away; the transaction stays committed.
+        let _ = job.reply.send(result);
+    }
+}
