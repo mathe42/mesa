@@ -76,6 +76,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesa-ref"
+version = "0.1.0"
+dependencies = [
+ "mesa-check",
+ "mesa-ir",
+ "mesa-syntax",
+]
+
+[[package]]
 name = "mesa-syntax"
 version = "0.1.0"
 
