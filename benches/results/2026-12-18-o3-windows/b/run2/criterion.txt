@@ -1,0 +1,83 @@
+mesa: bereit auf C:/Users/SebastianKrüger/projects/mesa-o3/target/bench/full\todo.sock (Daten in C:/Users/SebastianKrüger/projects/mesa-o3/target/bench/full\mesa)
+bench: PostgreSQL wird nicht gemessen (MESA_BENCH_PG fehlt)
+Benchmarking get_todo/mesa_socket
+Benchmarking get_todo/mesa_socket: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_socket: Collecting 100 samples in estimated 4.0067 s (692k iterations)
+Benchmarking get_todo/mesa_socket: Analyzing
+get_todo/mesa_socket    time:   [5.9698 µs 6.2509 µs 6.5481 µs]
+Found 16 outliers among 100 measurements (16.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  11 (11.00%) high severe
+Benchmarking get_todo/mesa_inproc
+Benchmarking get_todo/mesa_inproc: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_inproc: Collecting 100 samples in estimated 4.0004 s (3.6M iterations)
+Benchmarking get_todo/mesa_inproc: Analyzing
+get_todo/mesa_inproc    time:   [1.0706 µs 1.1248 µs 1.1846 µs]
+Found 5 outliers among 100 measurements (5.00%)
+  4 (4.00%) high mild
+  1 (1.00%) high severe
+Benchmarking get_todo/sqlite
+Benchmarking get_todo/sqlite: Warming up for 2.0000 s
+Benchmarking get_todo/sqlite: Collecting 100 samples in estimated 4.0496 s (207k iterations)
+Benchmarking get_todo/sqlite: Analyzing
+get_todo/sqlite         time:   [18.426 µs 18.827 µs 19.228 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) low severe
+  1 (1.00%) high mild
+
+Benchmarking open_todos_klein/mesa_socket
+Benchmarking open_todos_klein/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_socket: Collecting 100 samples in estimated 4.1405 s (146k iterations)
+Benchmarking open_todos_klein/mesa_socket: Analyzing
+open_todos_klein/mesa_socket
+                        time:   [27.368 µs 27.542 µs 27.744 µs]
+Found 10 outliers among 100 measurements (10.00%)
+  1 (1.00%) low mild
+  4 (4.00%) high mild
+  5 (5.00%) high severe
+Benchmarking open_todos_klein/mesa_inproc
+Benchmarking open_todos_klein/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_inproc: Collecting 100 samples in estimated 4.0002 s (217k iterations)
+Benchmarking open_todos_klein/mesa_inproc: Analyzing
+open_todos_klein/mesa_inproc
+                        time:   [16.060 µs 16.430 µs 16.819 µs]
+Found 16 outliers among 100 measurements (16.00%)
+  6 (6.00%) high mild
+  10 (10.00%) high severe
+Benchmarking open_todos_klein/sqlite
+Benchmarking open_todos_klein/sqlite: Warming up for 2.0000 s
+Benchmarking open_todos_klein/sqlite: Collecting 100 samples in estimated 4.1789 s (56k iterations)
+Benchmarking open_todos_klein/sqlite: Analyzing
+open_todos_klein/sqlite time:   [74.761 µs 77.394 µs 80.642 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  2 (2.00%) high mild
+
+Benchmarking open_todos_gross/mesa_socket
+Benchmarking open_todos_gross/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_socket: Collecting 100 samples in estimated 4.2907 s (25k iterations)
+Benchmarking open_todos_gross/mesa_socket: Analyzing
+open_todos_gross/mesa_socket
+                        time:   [181.99 µs 187.20 µs 192.80 µs]
+Found 8 outliers among 100 measurements (8.00%)
+  7 (7.00%) high mild
+  1 (1.00%) high severe
+Benchmarking open_todos_gross/mesa_inproc
+Benchmarking open_todos_gross/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_inproc: Collecting 100 samples in estimated 4.3296 s (45k iterations)
+Benchmarking open_todos_gross/mesa_inproc: Analyzing
+open_todos_gross/mesa_inproc
+                        time:   [86.183 µs 88.310 µs 90.983 µs]
+Found 18 outliers among 100 measurements (18.00%)
+  3 (3.00%) high mild
+  15 (15.00%) high severe
+Benchmarking open_todos_gross/sqlite
+Benchmarking open_todos_gross/sqlite: Warming up for 2.0000 s
+Benchmarking open_todos_gross/sqlite: Collecting 100 samples in estimated 4.5787 s (20k iterations)
+Benchmarking open_todos_gross/sqlite: Analyzing
+open_todos_gross/sqlite time:   [206.12 µs 208.58 µs 211.69 µs]
+Found 13 outliers among 100 measurements (13.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  10 (10.00%) high severe
+

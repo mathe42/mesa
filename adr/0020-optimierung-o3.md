@@ -1,6 +1,6 @@
 # 0020 – Optimierungsphase, Etappe O3: abdeckender Index, Formatversion 2, Schreibmessung
 
-**Status:** Entwurf (Plan freigegeben am 2026-12-18 mit den Empfehlungen E1–E11 und dem Zusatzwunsch W1; gebaut, A/B-Messung unter Windows und CI-Grundlinie stehen aus; Befunde B1–B8 warten auf Bestätigung)  
+**Status:** Entwurf (Plan freigegeben am 2026-12-18 mit den Empfehlungen E1–E11 und dem Zusatzwunsch W1; gebaut und gemessen; Befunde B1–B9 und die neue Grundlinie warten auf Bestätigung)  
 **Datum:** 2026-12-18  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 5, 7, 10 und 11; Bauplan v0.13, Sekundärindizes mit `include` und Schreibhypothese (nur gelesen); ADR 0002, 0013, 0016, 0017, 0018 und 0019
 
@@ -133,7 +133,66 @@ Befehle je Aufruf in diesem Abschnitt: Valgrind 3.24 im Container `mesa-bench:s6
 
 ## Ergebnis
 
-(folgt)
+**A/B unter Windows** am 2026-12-18:
+- Alt 2d40b82 (main nach O2b, mit der Grundlinie) gegen neu 35be56c (`o3`), `OLD_SPIN=1 benches/ab.sh`, 3 abwechselnde Läufe; jede Seite mit ihrem eigenen Datensatz (Formatversion 1 bzw. 2).
+- Rohdaten und `compare.md` liegen in `benches/results/2026-12-18-o3-windows/`.
+- Energieschema „Ausbalanciert“, am Netz. Grundlast vor dem zweiten Lauf 87–100 % (parallel lief ein Bau im Worktree von O2c), sonst 2–88 %; Takt 82–101 % des Nenntakts. SQLite, auf beiden Seiten gleich, lag zwischen 0,97 und 1,06.
+- **Nur Vergleichswerte, keine Aussage zum 25×-Ziel.**
+
+| Messgröße (criterion, µs) | alt | neu | neu / alt |
+| --- | ---: | ---: | ---: |
+| `get_todo` im Prozess | 0,91 | 1,08 | 1,19 |
+| `get_todo` Socket | 5,58 | 5,77 | 1,03 |
+| `open_todos_klein` im Prozess | 47,91 | 15,84 | 0,33 |
+| `open_todos_klein` Socket | 74,30 | 27,68 | 0,37 |
+| `open_todos_gross` im Prozess | 244,70 | 100,75 | 0,41 |
+| `open_todos_gross` Socket | 332,82 | 173,56 | 0,52 |
+
+`bench-load`, Durchsatz neu / alt (`mesa_socket` mit aktivem Warten, 1 / 4 / 8 Clients): `get_todo` 1,07 / 0,85 / 0,98, `open_todos_klein` 2,92 / 2,52 / 2,50, `open_todos_gross` 2,13 / 1,97 / 1,72. Im Prozess `get_todo` 1,11 / 1,04 / 1,04.
+
+Schreiben (`bench-stages`, Median, µs je Transaktion mit synchronem Commit):
+
+| Reihe | alt | neu | Durchsatz neu / alt |
+| --- | ---: | ---: | ---: |
+| `add_todo` | 433,4 | 454,9 | 0,95 |
+| `set_done` | 490,9 | 427,5 | 1,15 |
+| `rename_todo` | 408,1 | 429,1 | 0,95 |
+| `delete_todo` | 399,8 | 396,3 | 1,01 |
+
+Abnahme gegen die Ziele aus dem Plan:
+
+| Kriterium | Ergebnis |
+| --- | --- |
+| `open_todos_gross` im Prozess ≤ 0,50 | **erfüllt:** 0,41 |
+| `open_todos_klein` im Prozess ≤ 0,55 | **erfüllt:** 0,33 |
+| `open_todos_gross` Socket ≤ 0,75 | **erfüllt:** 0,52 |
+| `open_todos_klein` Socket ≤ 0,85 | **erfüllt:** 0,37 |
+| `get_todo` nicht schlechter, außerhalb der Drift von SQLite | **nicht eindeutig:** criterion im Prozess 1,19 (schlechter), `bench-load` im Prozess 1,04–1,11 (besser), Socket 1,03 bzw. 0,85–1,07; die Befehle sinken um 5,7 % |
+| jeder Schreibfall ≥ 0,80 | **erfüllt:** 0,95–1,15 |
+| Befehle `im_prozess_open_todos_gross` ≤ 900 000 (CI) | **voraussichtlich verfehlt:** etwa 932 000 (B8, hochgerechnet) |
+| Befehle `im_prozess_open_todos_klein` ≤ 15 000 (CI) | **knapp erfüllt:** etwa 14 980 (hochgerechnet) |
+| Befehle `im_prozess_get_todo` ≤ 4 950 (CI) | **erfüllt:** etwa 4 800 (hochgerechnet) |
+| Schreiben in Befehlen | **erfüllt** (B8) |
+| Differential-, Absturz-, Migrations- und Kompatibilitätstests | **erfüllt** |
+| `data.mdb` ≤ +45 % | **erfüllt** nach der Vormessung (+37 %); im A/B nicht neu gemessen |
+
+- **B9 – `get_todo` im Prozess (criterion 1,19):** Der Code von `get_todo` hat sich nur um die weggefallene UTF-8-Prüfung geändert, die Befehle sinken um 5,7 %, und `bench-load` misst im selben Prozess das Gegenteil (1,04–1,11). Ein Lauf lag unter Volllast. Eine Wiederholung unter ruhigen Bedingungen würde das klären; sie ist nicht gemacht.
+
+**Vorschlag für die Grundlinie** (nur mit Freigabe, E11): die Werte des CI-Laufs nach dem Merge. Hochgerechnet aus B8 (Valgrind im Container × Verhältnis CI/Container vor O3) etwa:
+
+| Reihe | Grundlinie | erwartet |
+| --- | ---: | ---: |
+| `direkt_get_todo` | 3 610 | 3 620 |
+| `direkt_open_todos_klein` | 17 705 | 9 690 |
+| `direkt_open_todos_gross` | 1 109 892 | 500 000 |
+| `leer_im_prozess` | 1 324 | 1 324 |
+| `im_prozess_get_todo` | 5 088 | 4 800 |
+| `im_prozess_open_todos_klein` | 23 210 | 14 980 |
+| `im_prozess_open_todos_gross` | 1 541 626 | 931 500 |
+| `server_get_todo` | 3 974 | 3 690 |
+| `server_open_todos_klein` | 17 218 | 8 980 |
+| `server_open_todos_gross` | 1 019 755 | 406 800 |
+| neu `schreiben_*` | – | Werte des CI-Laufs |
 
 ## Folgen
 
