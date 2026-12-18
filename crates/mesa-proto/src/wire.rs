@@ -61,12 +61,63 @@ impl<'a> Reader<'a> {
 
     #[inline]
     pub fn u64(&mut self) -> Option<u64> {
+        let rest = &self.bytes[self.pos..];
+        let first = *rest.first()?;
+        if first < 0x80 {
+            self.pos += 1;
+            return Some(u64::from(first));
+        }
+        // Eight bytes at once: where the varint ends, and its 7-bit groups
+        // put together without a loop. Longer ones go on byte by byte.
+        if let Some(word) = rest.get(..8) {
+            let w = u64::from_le_bytes(word.try_into().expect("8 bytes"));
+            let stops = !w & 0x8080_8080_8080_8080;
+            let len = if stops == 0 {
+                8
+            } else {
+                (stops.trailing_zeros() / 8 + 1) as usize
+            };
+            let x = if len == 8 {
+                w
+            } else {
+                w & ((1u64 << (8 * len)) - 1)
+            } & 0x7f7f_7f7f_7f7f_7f7f;
+            let low = (x & 0x7f)
+                | ((x >> 1) & (0x7f << 7))
+                | ((x >> 2) & (0x7f << 14))
+                | ((x >> 3) & (0x7f << 21))
+                | ((x >> 4) & (0x7f << 28))
+                | ((x >> 5) & (0x7f << 35))
+                | ((x >> 6) & (0x7f << 42))
+                | ((x >> 7) & (0x7f << 49));
+            if stops != 0 {
+                self.pos += len;
+                return Some(low);
+            }
+            // Bytes 9 and 10: the last may carry one bit.
+            let b8 = *rest.get(8)?;
+            let mut out = low | (u64::from(b8 & 0x7f) << 56);
+            if b8 < 0x80 {
+                self.pos += 9;
+                return Some(out);
+            }
+            let b9 = *rest.get(9)?;
+            if b9 > 0x01 {
+                return None;
+            }
+            out |= u64::from(b9) << 63;
+            self.pos += 10;
+            return Some(out);
+        }
         let mut out = 0u64;
-        for i in 0..10 {
-            let b = self.byte()?;
+        for (i, &b) in rest.iter().take(10).enumerate() {
             out |= u64::from(b & 0x7f) << (7 * i);
-            if b & 0x80 == 0 {
-                return if i == 9 && b > 0x01 { None } else { Some(out) };
+            if b < 0x80 {
+                if i == 9 && b > 0x01 {
+                    return None;
+                }
+                self.pos += i + 1;
+                return Some(out);
             }
         }
         None
@@ -74,12 +125,16 @@ impl<'a> Reader<'a> {
 
     #[inline]
     pub fn u32(&mut self) -> Option<u32> {
+        let rest = &self.bytes[self.pos..];
         let mut out = 0u32;
-        for i in 0..5 {
-            let b = self.byte()?;
+        for (i, &b) in rest.iter().take(5).enumerate() {
             out |= u32::from(b & 0x7f) << (7 * i);
-            if b & 0x80 == 0 {
-                return if i == 4 && b > 0x0f { None } else { Some(out) };
+            if b < 0x80 {
+                if i == 4 && b > 0x0f {
+                    return None;
+                }
+                self.pos += i + 1;
+                return Some(out);
             }
         }
         None
@@ -353,6 +408,25 @@ mod tests {
             prop_assert_eq!(exact(&bytes, |r| r.u64()), postcard::from_bytes::<u64>(&bytes).ok().filter(|_| postcard::take_from_bytes::<u64>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
             prop_assert_eq!(exact(&bytes, |r| r.u32()), postcard::from_bytes::<u32>(&bytes).ok().filter(|_| postcard::take_from_bytes::<u32>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
             prop_assert_eq!(exact(&bytes, |r| r.i64()), postcard::from_bytes::<i64>(&bytes).ok().filter(|_| postcard::take_from_bytes::<i64>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20000))]
+
+        /// A varint followed by more bytes: value and length as postcard,
+        /// on the word-at-a-time path and the byte loop.
+        #[test]
+        fn varint_prefix_as_postcard(
+            bytes in prop::collection::vec(
+                prop_oneof![any::<u8>(), 0x80u8..=0xff, 0x80u8..=0xff, 0u8..2],
+                0..16,
+            )
+        ) {
+            let mut r = Reader::new(&bytes);
+            let ours = r.u64().map(|v| (v, bytes.len() - r.pos()));
+            let theirs = postcard::take_from_bytes::<u64>(&bytes).ok().map(|(v, rest)| (v, rest.len()));
+            prop_assert_eq!(ours, theirs);
         }
     }
 
