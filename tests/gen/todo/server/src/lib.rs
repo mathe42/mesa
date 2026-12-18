@@ -150,7 +150,7 @@ pub fn lists_fields(bytes: &[u8]) -> Option<[usize; 3]> {
             at[0] = r.pos();
             r.skip_str()?;
             at[1] = r.pos();
-            r.i64()?;
+            r.skip_varint()?;
             at[2] = r.pos();
             Some(())
         },
@@ -209,7 +209,7 @@ pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]> {
         bytes,
         |r| {
             at[0] = r.pos();
-            r.u64()?;
+            r.skip_varint()?;
             at[1] = r.pos();
             r.skip_str()?;
             at[2] = r.pos();
@@ -218,11 +218,11 @@ pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]> {
             r.variant(3)?;
             at[4] = r.pos();
             if r.option()? {
-                r.i64()?;
+                r.skip_varint()?;
             }
 
             at[5] = r.pos();
-            r.i64()?;
+            r.skip_varint()?;
             at[6] = r.pos();
             Some(())
         },

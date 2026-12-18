@@ -59,7 +59,7 @@ impl<'a> Reader<'a> {
         Some(s)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u64(&mut self) -> Option<u64> {
         let rest = &self.bytes[self.pos..];
         let first = *rest.first()?;
@@ -118,6 +118,39 @@ impl<'a> Reader<'a> {
                 }
                 self.pos += i + 1;
                 return Some(out);
+            }
+        }
+        None
+    }
+
+    /// Skips a `u64` varint (also a key or a zigzag `i64`) without putting
+    /// its value together: what postcard accepts as `u64`, at most 10 bytes
+    /// with at most one bit in the tenth (ADR 0021).
+    #[inline(always)]
+    pub fn skip_varint(&mut self) -> Option<()> {
+        let rest = &self.bytes[self.pos..];
+        if let Some(word) = rest.get(..8) {
+            let w = u64::from_le_bytes(word.try_into().expect("8 bytes"));
+            let stops = !w & 0x8080_8080_8080_8080;
+            if stops != 0 {
+                self.pos += (stops.trailing_zeros() / 8 + 1) as usize;
+                return Some(());
+            }
+            // Bytes 9 and 10: the last may carry one bit.
+            if *rest.get(8)? < 0x80 {
+                self.pos += 9;
+                return Some(());
+            }
+            if *rest.get(9)? > 0x01 {
+                return None;
+            }
+            self.pos += 10;
+            return Some(());
+        }
+        for (i, &b) in rest.iter().enumerate() {
+            if b < 0x80 {
+                self.pos += i + 1;
+                return Some(());
             }
         }
         None
@@ -479,6 +512,25 @@ mod tests {
             let mut r = Reader::new(&bytes);
             let ours = r.u64().map(|v| (v, bytes.len() - r.pos()));
             let theirs = postcard::take_from_bytes::<u64>(&bytes).ok().map(|(v, rest)| (v, rest.len()));
+            prop_assert_eq!(ours, theirs);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20000))]
+
+        /// Skipping accepts what postcard reads as `u64` and stops where it
+        /// does, on the word-at-a-time path and the byte loop.
+        #[test]
+        fn skipping_a_varint_as_postcard(
+            bytes in prop::collection::vec(
+                prop_oneof![any::<u8>(), 0x80u8..=0xff, 0x80u8..=0xff, 0u8..2],
+                0..16,
+            )
+        ) {
+            let mut r = Reader::new(&bytes);
+            let ours = r.skip_varint().map(|()| bytes.len() - r.pos());
+            let theirs = postcard::take_from_bytes::<u64>(&bytes).ok().map(|(_, rest)| rest.len());
             prop_assert_eq!(ours, theirs);
         }
     }

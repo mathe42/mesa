@@ -48,8 +48,8 @@ pub(crate) fn read(e: &Enc) -> TokenStream {
 pub(crate) fn skip(e: &Enc) -> TokenStream {
     match e {
         Enc::Bool => quote!(r.bool()?;),
-        Enc::U64(_) => quote!(r.u64()?;),
-        Enc::I64 => quote!(r.i64()?;),
+        // Only the length matters: no value is put together (ADR 0021).
+        Enc::U64(_) | Enc::I64 => quote!(r.skip_varint()?;),
         Enc::Str => quote!(r.skip_str()?;),
         Enc::Enum(_, variants) => {
             let count = Literal::u32_unsuffixed(variants.len() as u32);
