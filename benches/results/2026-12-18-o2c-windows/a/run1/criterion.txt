@@ -1,0 +1,88 @@
+mesa: bereit auf C:/Users/SebastianKrüger/projects/mesa-o2c/target/bench/ab-old-full\todo.sock (Daten in C:/Users/SebastianKrüger/projects/mesa-o2c/target/bench/ab-old-full\mesa)
+bench: PostgreSQL wird nicht gemessen (MESA_BENCH_PG fehlt)
+Benchmarking get_todo/mesa_socket
+Benchmarking get_todo/mesa_socket: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_socket: Collecting 100 samples in estimated 4.0044 s (763k iterations)
+Benchmarking get_todo/mesa_socket: Analyzing
+get_todo/mesa_socket    time:   [5.3947 µs 5.4330 µs 5.4686 µs]
+Found 12 outliers among 100 measurements (12.00%)
+  6 (6.00%) low severe
+  2 (2.00%) low mild
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+Benchmarking get_todo/mesa_inproc
+Benchmarking get_todo/mesa_inproc: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_inproc: Collecting 100 samples in estimated 4.0031 s (4.7M iterations)
+Benchmarking get_todo/mesa_inproc: Analyzing
+get_todo/mesa_inproc    time:   [826.72 ns 848.79 ns 874.25 ns]
+Found 4 outliers among 100 measurements (4.00%)
+  3 (3.00%) high mild
+  1 (1.00%) high severe
+Benchmarking get_todo/sqlite
+Benchmarking get_todo/sqlite: Warming up for 2.0000 s
+Benchmarking get_todo/sqlite: Collecting 100 samples in estimated 4.0652 s (207k iterations)
+Benchmarking get_todo/sqlite: Analyzing
+get_todo/sqlite         time:   [19.616 µs 19.867 µs 20.145 µs]
+Found 4 outliers among 100 measurements (4.00%)
+  1 (1.00%) low severe
+  3 (3.00%) high mild
+
+Benchmarking open_todos_klein/mesa_socket
+Benchmarking open_todos_klein/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_socket: Collecting 100 samples in estimated 4.0749 s (152k iterations)
+Benchmarking open_todos_klein/mesa_socket: Analyzing
+open_todos_klein/mesa_socket
+                        time:   [27.224 µs 27.500 µs 27.745 µs]
+Found 9 outliers among 100 measurements (9.00%)
+  4 (4.00%) low severe
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  2 (2.00%) high severe
+Benchmarking open_todos_klein/mesa_inproc
+Benchmarking open_todos_klein/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_inproc: Collecting 100 samples in estimated 4.0481 s (247k iterations)
+Benchmarking open_todos_klein/mesa_inproc: Analyzing
+open_todos_klein/mesa_inproc
+                        time:   [15.736 µs 15.959 µs 16.217 µs]
+Found 7 outliers among 100 measurements (7.00%)
+  5 (5.00%) high mild
+  2 (2.00%) high severe
+Benchmarking open_todos_klein/sqlite
+Benchmarking open_todos_klein/sqlite: Warming up for 2.0000 s
+Benchmarking open_todos_klein/sqlite: Collecting 100 samples in estimated 4.0410 s (56k iterations)
+Benchmarking open_todos_klein/sqlite: Analyzing
+open_todos_klein/sqlite time:   [73.511 µs 74.535 µs 75.858 µs]
+Found 7 outliers among 100 measurements (7.00%)
+  1 (1.00%) low mild
+  2 (2.00%) high mild
+  4 (4.00%) high severe
+
+Benchmarking open_todos_gross/mesa_socket
+Benchmarking open_todos_gross/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_socket: Collecting 100 samples in estimated 4.3783 s (25k iterations)
+Benchmarking open_todos_gross/mesa_socket: Analyzing
+open_todos_gross/mesa_socket
+                        time:   [166.63 µs 167.57 µs 168.54 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking open_todos_gross/mesa_inproc
+Benchmarking open_todos_gross/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_inproc: Collecting 100 samples in estimated 4.3250 s (50k iterations)
+Benchmarking open_todos_gross/mesa_inproc: Analyzing
+open_todos_gross/mesa_inproc
+                        time:   [87.547 µs 89.466 µs 91.910 µs]
+Found 12 outliers among 100 measurements (12.00%)
+  4 (4.00%) high mild
+  8 (8.00%) high severe
+Benchmarking open_todos_gross/sqlite
+Benchmarking open_todos_gross/sqlite: Warming up for 2.0000 s
+Benchmarking open_todos_gross/sqlite: Collecting 100 samples in estimated 4.2576 s (20k iterations)
+Benchmarking open_todos_gross/sqlite: Analyzing
+open_todos_gross/sqlite time:   [201.44 µs 204.89 µs 208.95 µs]
+Found 10 outliers among 100 measurements (10.00%)
+  2 (2.00%) low severe
+  2 (2.00%) low mild
+  1 (1.00%) high mild
+  5 (5.00%) high severe
+
