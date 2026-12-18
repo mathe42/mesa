@@ -5,7 +5,9 @@
 //! the acceptance criteria of O1.
 //!
 //! In the tables, the new `mesa_socket_nospin` (no spin before blocking)
-//! is compared with the old `mesa_socket`, which never spun.
+//! is compared with the old `mesa_socket_nospin` if the old side measured
+//! it, else with the old `mesa_socket` (a state before O1, which never
+//! spun).
 //!
 //! `bench-compare --dir <ergebnisverzeichnis>`
 
@@ -190,6 +192,13 @@ fn main() -> std::process::ExitCode {
         for case in CASES {
             for &n in &clients {
                 for (new, old) in PAIRS {
+                    // The same system on the old side if it was measured
+                    // there (an old state with spin), else the pair.
+                    let old = if a.contains_key(&(new.to_string(), case.to_string(), n)) {
+                        new
+                    } else {
+                        old
+                    };
                     let (Some(lb), Some(la)) = (med(&b, new, case, n), med(&a, old, case, n))
                     else {
                         continue;

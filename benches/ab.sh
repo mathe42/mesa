@@ -16,7 +16,10 @@
 # on the machine as it is (load and power plan in env.txt), not the
 # measurement of the 25x goal.
 #
-# Environment: RUNS (3), SIZE (full), BENCH_ARGS (criterion, default
+# OLD_SPIN=1: the old state has the spin of O1 (ADR 0017); it is built
+# with the feature `spin` and measured with mesa_socket_nospin too.
+#
+# Environment: RUNS (3), SIZE (full), OLD_SPIN, BENCH_ARGS (criterion, default
 # "--warm-up-time 2 --measurement-time 4"), LOAD_ARGS (bench-load, default
 # "--warmup 3 --secs 6").
 set -euo pipefail
@@ -58,7 +61,9 @@ build() { # <root> <features of benches>
     && cd benches && cargo build --release -q --bins --benches $2)
 }
 echo "== Bauen: alt"
-build "$OLD_ROOT" --no-default-features
+OLD_FEATURES="--no-default-features"
+if [ "${OLD_SPIN:-}" = 1 ]; then OLD_FEATURES=""; fi
+build "$OLD_ROOT" "$OLD_FEATURES"
 echo "== Bauen: neu"
 build "$ROOT" ""
 
@@ -116,14 +121,16 @@ cat "$OUT/env.txt"
 
 measure() { # <side: a|b> <root> <run>
   local side="$1" root="$2" i="$3" systems="mesa_socket,mesa_inproc,sqlite"
-  if [ "$side" = b ]; then systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"; fi
+  if [ "$side" = b ] || [ -z "$OLD_FEATURES" ]; then
+    systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"
+  fi
   local R="$OUT/$side/run$i"
   mkdir -p "$R"
   echo "== Lauf $i, Seite $side: criterion"
   rm -rf "$root/target/criterion"
   # shellcheck disable=SC2086
   (cd "$root/benches" && MESA_BENCH_SIZE="$SIZE" MESA_BENCH_DIR="$DATA" MESA_BENCH_PG="" \
-    cargo bench -q --bench read $([ "$side" = a ] && echo --no-default-features) -- $BENCH_ARGS) \
+    cargo bench -q --bench read $([ "$side" = a ] && echo "$OLD_FEATURES") -- $BENCH_ARGS) \
     2>&1 | tee "$R/criterion.txt"
   (cd "$root/target/criterion" && find . -path '*/new/estimates.json' | while read -r f; do
     mkdir -p "$R/criterion/$(dirname "$f")"
