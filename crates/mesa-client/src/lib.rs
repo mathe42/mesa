@@ -23,6 +23,10 @@ use serde::de::DeserializeOwned;
 pub use mesa_proto::frame::{ErrorCode, RequestId};
 /// The default spin before the client blocks on the socket (ADR 0017).
 pub use mesa_proto::stream::DEFAULT_SPIN;
+/// The data format of postcard without serde, for generated clients
+/// (ADR 0018).
+pub use mesa_proto::wire;
+use mesa_proto::wire::Wire;
 
 /// The largest response payload the client accepts: 16 MiB.
 pub const MAX_RESPONSE: u32 = 16 << 20;
@@ -318,6 +322,40 @@ impl<E: Exchange> Client<E> {
         self.call(method, RequestId::NONE, args, |r| {
             Ok(Rows {
                 rows: decode(r.payload)?,
+                truncated: r.flags & FLAG_TRUNCATED != 0,
+            })
+        })
+    }
+
+    /// A query returning `Option<T>`, decoded straight into `T` without
+    /// serde (ADR 0018). Whatever that refuses, serde decodes and reports,
+    /// so errors read as with [`Client::query_one`].
+    pub fn query_one_wire<P: Serialize, T: Wire + DeserializeOwned>(
+        &self,
+        method: u32,
+        args: &P,
+    ) -> Result<Option<T>, Error<NoAbort>> {
+        self.call(method, RequestId::NONE, args, |r| {
+            match wire::exact(r.payload, wire::read_option::<T>) {
+                Some(v) => Ok(v),
+                None => decode(r.payload),
+            }
+        })
+    }
+
+    /// A query returning `Seq<T>`, decoded as [`Client::query_one_wire`].
+    pub fn query_seq_wire<P: Serialize, T: Wire + DeserializeOwned>(
+        &self,
+        method: u32,
+        args: &P,
+    ) -> Result<Rows<T>, Error<NoAbort>> {
+        self.call(method, RequestId::NONE, args, |r| {
+            let rows = match wire::exact(r.payload, wire::read_seq::<T>) {
+                Some(rows) => rows,
+                None => decode(r.payload)?,
+            };
+            Ok(Rows {
+                rows,
                 truncated: r.flags & FLAG_TRUNCATED != 0,
             })
         })

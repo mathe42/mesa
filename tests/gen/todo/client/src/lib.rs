@@ -7,6 +7,7 @@
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
+use mesa_client::wire::{self, Reader, Wire};
 use mesa_client::{Aborts, Client};
 use serde::{Deserialize, Serialize};
 pub use mesa_client::{
@@ -149,6 +150,20 @@ pub struct ListRow {
     pub title: String,
 }
 
+impl Wire for ListRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(ListRow {
+            id: ListsId(r.u64()?),
+            title: String::from(r.str()?),
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, (&self.id).0);
+        wire::put_str(out, &self.title);
+    }
+}
+
 /// `record TodoRow`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoRow {
@@ -158,6 +173,41 @@ pub struct TodoRow {
     pub priority: Priority,
     pub due: Option<i64>,
     pub created: i64,
+}
+
+impl Wire for TodoRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(TodoRow {
+            id: TodosId(r.u64()?),
+            title: String::from(r.str()?),
+            done: r.bool()?,
+            priority: match r.variant(3)? {
+                0 => Priority::Low,
+                1 => Priority::Normal,
+                2 => Priority::High,
+                _ => return None,
+            },
+            due: if r.option()? { Some(r.i64()?) } else { None },
+            created: r.i64()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, (&self.id).0);
+        wire::put_str(out, &self.title);
+        wire::put_bool(out, *&self.done);
+        wire::put_u32(out, *&self.priority as u32);
+        match &self.due {
+            Some(x) => {
+                out.push(1);
+                wire::put_i64(out, *x);
+            }
+
+            None => out.push(0),
+        }
+
+        wire::put_i64(out, *&self.created);
+    }
 }
 
 /// Why `create_list` can abort.
@@ -400,27 +450,27 @@ impl<E: Exchange> TodoClient<E> {
 
     /// `query all_lists()->Seq<ListRow{id:Id<lists>,title:str[..80]}>`
     pub fn all_lists(&self) -> Result<Rows<ListRow>, Error<NoAbort>> {
-        self.inner.query_seq(method::ALL_LISTS, &())
+        self.inner.query_seq_wire(method::ALL_LISTS, &())
     }
 
     /// `query open_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>`
     pub fn open_todos(&self, list: ListsId) -> Result<Rows<TodoRow>, Error<NoAbort>> {
-        self.inner.query_seq(method::OPEN_TODOS, &(list,))
+        self.inner.query_seq_wire(method::OPEN_TODOS, &(list,))
     }
 
     /// `query done_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>`
     pub fn done_todos(&self, list: ListsId) -> Result<Rows<TodoRow>, Error<NoAbort>> {
-        self.inner.query_seq(method::DONE_TODOS, &(list,))
+        self.inner.query_seq_wire(method::DONE_TODOS, &(list,))
     }
 
     /// `query urgent_todos(Id<lists>)->Seq<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>`
     pub fn urgent_todos(&self, list: ListsId) -> Result<Rows<TodoRow>, Error<NoAbort>> {
-        self.inner.query_seq(method::URGENT_TODOS, &(list,))
+        self.inner.query_seq_wire(method::URGENT_TODOS, &(list,))
     }
 
     /// `query get_todo(Id<todos>)->Option<TodoRow{id:Id<todos>,title:str[..200],done:bool,priority:Priority,due:timestamp?,created:timestamp}>`
     pub fn get_todo(&self, todo: TodosId) -> Result<Option<TodoRow>, Error<NoAbort>> {
-        self.inner.query_one(method::GET_TODO, &(todo,))
+        self.inner.query_one_wire(method::GET_TODO, &(todo,))
     }
 
     /// `txn create_list(str[..80])->Id<lists>`

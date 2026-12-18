@@ -14,6 +14,7 @@ use quote::quote;
 use crate::CodegenError;
 use crate::names::{camel, camel_str, ident, shout, snake};
 use crate::server::hex_u32;
+use crate::wire::{self, Enc};
 
 /// Generates the client library from an API description.
 pub fn generate(api: &Api) -> Result<String, CodegenError> {
@@ -38,20 +39,28 @@ pub fn generate(api: &Api) -> Result<String, CodegenError> {
             }
         }
     });
-    let records = api.records.iter().map(|r| {
+    let mut records = Vec::new();
+    for r in &api.records {
         let name = camel(&r.name);
         let fields = r.fields.iter().map(|f| {
             let n = snake(&f.name);
             let t = owned_type(&f.ty);
             quote!(pub #n: #t)
         });
+        let mut encs = Vec::new();
+        for f in &r.fields {
+            encs.push((snake(&f.name), enc(api, &f.ty)?));
+        }
+        let wire = wire::impl_wire(&name, &encs);
         let d = doc(&format!("`record {}`", r.name));
-        quote! {
+        records.push(quote! {
             #d
             #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
             pub struct #name { #(#fields),* }
-        }
-    });
+
+            #wire
+        });
+    }
     let consts = api.methods.iter().map(|m| {
         let n = shout(&m.name);
         let id = hex_u32(m.id);
@@ -86,6 +95,7 @@ pub fn generate(api: &Api) -> Result<String, CodegenError> {
         use std::path::Path;
         use std::str::FromStr;
 
+        use mesa_client::wire::{self, Reader, Wire};
         use mesa_client::{Aborts, Client};
         use serde::{Deserialize, Serialize};
 
@@ -202,6 +212,26 @@ fn id_type(table: &str) -> TokenStream {
 }
 
 /// The type of a value the client receives.
+/// How a value of this type is encoded in the client (ADR 0018).
+fn enc(api: &Api, t: &Type) -> Result<Enc, CodegenError> {
+    Ok(match t {
+        Type::Bool => Enc::Bool,
+        Type::I64 | Type::Timestamp => Enc::I64,
+        Type::U64 => Enc::U64(None),
+        Type::Id(table) => Enc::U64(Some(id_name(table))),
+        Type::Str(_) => Enc::Str,
+        Type::Enum(e) => {
+            let def = api
+                .enums
+                .iter()
+                .find(|x| x.name == *e)
+                .ok_or_else(|| CodegenError(format!("api.json kennt das Enum `{e}` nicht")))?;
+            Enc::Enum(camel(e), def.variants.iter().map(|v| camel(v)).collect())
+        }
+        Type::Opt(inner) => Enc::Opt(Box::new(enc(api, inner)?)),
+    })
+}
+
 fn owned_type(t: &Type) -> TokenStream {
     match t {
         Type::Bool => quote!(bool),
@@ -281,7 +311,7 @@ fn method(api: &Api, m: &Method) -> Result<TokenStream, CodegenError> {
             quote! {
                 #d
                 pub fn #name(&self, #(#params: #types),*) -> Result<Option<#r>, Error<NoAbort>> {
-                    self.inner.query_one(method::#id, #args)
+                    self.inner.query_one_wire(method::#id, #args)
                 }
             }
         }
@@ -290,7 +320,7 @@ fn method(api: &Api, m: &Method) -> Result<TokenStream, CodegenError> {
             quote! {
                 #d
                 pub fn #name(&self, #(#params: #types),*) -> Result<Rows<#r>, Error<NoAbort>> {
-                    self.inner.query_seq(method::#id, #args)
+                    self.inner.query_seq_wire(method::#id, #args)
                 }
             }
         }
