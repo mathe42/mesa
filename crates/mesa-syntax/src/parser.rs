@@ -230,10 +230,25 @@ impl Parser {
             self.expect(Tok::RParen)?;
         }
         let unique = self.eat(&Tok::Kw(Kw::Unique));
+        // `include` is a word only here, followed by `(`; elsewhere it is
+        // an ordinary name (ADR 0020).
+        let mut include = Vec::new();
+        if matches!(self.peek(), Tok::Ident(w) if w == "include") && *self.peek_at(1) == Tok::LParen
+        {
+            self.bump();
+            self.bump();
+            include.push(self.ident("ein Feldname")?);
+            if self.eat(&Tok::Comma) {
+                include.extend(self.comma_list(Tok::RParen, |p| p.ident("ein Feldname"))?);
+            } else {
+                self.expect(Tok::RParen)?;
+            }
+        }
         Ok(IndexDecl {
             name,
             fields,
             unique,
+            include,
             span: start.to(self.prev_span()),
         })
     }

@@ -1,0 +1,9 @@
+warning[M2501]: `open_todos` liest jede Zeile aus `todos`, weil der Index `todos.by_list` die Felder `title`, `priority`, `due` nicht enthält
+   --> m2501-abdeckend.mesa:34:9
+   |
+34 |   todos.by_list(list_id = list, done = false)
+   |         ^^^^^^^ jede Zeile wird zusätzlich aus der Tabelle geholt
+   |
+   = hinweis: mit `index by_list(list_id, done, created) include(title, priority, due)` liest die Abfrage nur den Index; das kostet Platz und macht Schreiben etwas teurer
+
+mesa check: 1 Warnung in m2501-abdeckend

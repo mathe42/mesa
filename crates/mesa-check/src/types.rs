@@ -128,6 +128,8 @@ pub struct IndexDef {
     /// Positions in `TableDef::fields`.
     pub fields: Vec<usize>,
     pub unique: bool,
+    /// Positions of the `include(...)` fields, in declaration order.
+    pub include: Vec<usize>,
     pub span: Span,
 }
 

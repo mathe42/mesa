@@ -56,6 +56,9 @@ pub struct IndexDecl {
     pub name: Ident,
     pub fields: Vec<Ident>,
     pub unique: bool,
+    /// The fields stored in the index entry with `include(...)`, in
+    /// declaration order (ADR 0020); empty without `include`.
+    pub include: Vec<Ident>,
     pub span: Span,
 }
 

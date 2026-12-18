@@ -1,0 +1,11 @@
+// ADR 0020: `include` nennt nur Felder, die der Indexeintrag sonst nicht
+// enthält. Indexfelder und der Zeilenschlüssel stehen schon im Schlüssel.
+
+table todos {
+  id:      u64        key
+  title:   str[..200]
+  done:    bool
+  created: timestamp
+  index by_done(done, created) include(title, created)
+  index by_title(title) unique include(id)
+}

@@ -1,6 +1,6 @@
 # Diagnosen und Prüfregeln
 
-Stand: S4, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010, 0012, 0013 und 0014.
+Stand: O3, MVP-Konzept 0.3, Abschnitt 3.5, und ADR 0010, 0012, 0013, 0014 und 0020.
 
 ## Codes sind stabil
 
@@ -9,7 +9,7 @@ Diagnosecodes gehören zu den Dingen, die schon jetzt richtig sein müssen (Konz
 - Ein vergebener Code wird nie umnummeriert und nie für eine andere Regel wiederverwendet.
 - Eine Regel, die wegfällt, behält ihren Code als „zurückgezogen“ in dieser Liste.
 - Neue Codes kommen ans Ende ihres Bereichs.
-- Die Quelle der Wahrheit ist `mesa_syntax::diag::codes`. Der Test `every_code_has_a_fail_case` verlangt zu jedem Code einen Fehlfall `tests/fail/<code>-<name>.mesa`.
+- Die Quelle der Wahrheit ist `mesa_syntax::diag::codes`. Der Test `every_code_has_a_fail_case` verlangt zu jedem Fehlercode einen Fehlfall `tests/fail/<code>-<name>.mesa` und zu jeder Warnung einen Warnfall `tests/warn/<code>-<name>.mesa`.
 
 | Bereich | Inhalt |
 | --- | --- |
@@ -19,6 +19,13 @@ Diagnosecodes gehören zu den Dingen, die schon jetzt richtig sein müssen (Konz
 | `M22xx` | Transaktionen |
 | `M23xx` | Schema |
 | `M24xx` | Protokoll (Methoden-IDs, Abbruchcodes) |
+| `M25xx` | Warnungen |
+
+## Fehler und Warnungen
+
+Ein **Fehler** (`error[…]`) bricht `mesa check`, `explain` und `build` mit Exit-Code 1 ab. Eine **Warnung** (`warning[…]`) wird gemeldet, aber der Befehl läuft weiter und endet erfolgreich (ADR 0020). Warnungen gibt es nur für ein fehlerfreies Programm: Solange ein Fehler gemeldet wird, erscheinen keine Warnungen. Nach den Warnungen folgt auf stderr die Zeile `mesa check: <n> Warnung(en) in <projekt>`.
+
+Ein Warnfall unter `tests/warn/` endet mit Exit-Code 0, seine Ausgabe auf stderr steht in `<fall>.expected` und enthält nur Warnungen seines Codes oder nichts. Je Warnung gibt es mindestens einen Fall mit und einen ohne sie.
 
 ## Form einer Diagnose
 
@@ -86,8 +93,10 @@ Der Parser bricht beim ersten Syntaxfehler ab. Die Typprüfung meldet alle Verst
 | M2305 | `ref` zeigt nicht auf den Schlüssel, oder das Feld ist nicht `Id<Ziel>` | 3.2 | `m2305-ref-ziel` |
 | M2306 | Enum mit mehr als 255 Varianten | ADR 0012 | `m2306-enum-varianten` |
 | M2307 | Schlüssel eines Index kann länger als 511 Bytes werden | ADR 0013 | `m2307-schluessellaenge` |
+| M2308 | `include` nennt ein Indexfeld oder den Zeilenschlüssel | ADR 0020 | `m2308-include-schluessel` |
 | M2401 | zwei Operationen haben dieselbe Methoden-ID | ADR 0014 | `m2401-methoden-id` |
 | M2402 | zwei Abbrüche einer Transaktion haben denselben Code | ADR 0014 | `m2402-abbruchcode` |
+| M2501 | **Warnung:** eine Abfrage liest jede Zeile aus der Tabelle, obwohl `include` sie aus dem Index liefern könnte | ADR 0020 | `tests/warn/m2501-abdeckend`, `m2501-abdeckend-behoben` |
 
 ## Typregeln
 
@@ -119,6 +128,15 @@ Ein optionaler Wert passt nie in ein Pflichtziel (M2010). `Id<A>`, `Id<B>` und `
 **Enums** haben höchstens 255 Varianten. Im Schlüssel steht eine Variante als ein Byte `00` bis `FE`, das Byte `FF` ist reserviert (ADR 0012, `spec/keys.md`) (M2306).
 
 **Länge von Indexschlüsseln.** LMDB nimmt Schlüssel bis 511 Bytes. Die größte kodierte Länge eines Indexschlüssels ist die Summe seiner Felder nach `spec/keys.md`: `bool` und Enums 1 Byte, `i64`, `u64`, `timestamp` und `Id<T>` 8 Bytes, `str[..N]` bis zu 2N + 2 Bytes (jedes Nullbyte wird verdoppelt, dazu die Endmarke). Ein nicht eindeutiger Index hängt den Zeilenschlüssel mit 8 Bytes an, ein eindeutiger nicht (`spec/storage.md`). Überschreitet die Summe 511, meldet der Compiler M2307. Ein einzelnes `str` darf deshalb in einem eindeutigen Index höchstens `str[..254]` sein, in einem nicht eindeutigen höchstens `str[..250]`.
+
+**`include`.** `index name(f1, …) include(g1, …)` legt die Felder `g1, …` zusätzlich in jeden Indexeintrag (ADR 0020, `spec/storage.md`). `include` ist nur an dieser Stelle ein Wort, sonst ein gewöhnlicher Name. Jedes Feld muss es geben (M2004) und darf nur einmal vorkommen (M2001). Ein Feld des Indexschlüssels oder das Schlüsselfeld der Tabelle steht schon im Eintrag und ist in `include` ein Fehler (M2308). Optionale Felder sind erlaubt, weil `include` nicht zum Schlüssel gehört.
+
+**Abdeckender Index (Warnung M2501).** Die Regel ist bewusst einfach. Gewarnt wird für eine Abfrage, wenn
+- sie über einen Index liest (`T.<index>(…)`) und keinen `filter` hat; nur solche Abfragen beantwortet die P-IR aus dem Index allein;
+- kein Feld ihres Records ein `str`-Feld des Indexschlüssels ist, weil die Schlüsselkodierung einer Zeichenkette nicht zurückgelesen wird;
+- mindestens ein Feld ihres Records weder der Zeilenschlüssel noch ein Feld des Indexschlüssels noch in `include` ist.
+
+Der Hinweis nennt den ganzen Index mit `include`: die vorhandenen `include`-Felder, danach die fehlenden in Tabellenreihenfolge. Jede betroffene Abfrage bekommt eine eigene Warnung. Ob sich das lohnt, entscheidet der Mensch: `include` kostet Platz und macht Schreiben etwas teurer.
 
 **Methoden-IDs und Abbruchcodes** sind Hashes (`spec/protocol.md`, Abschnitt 3): die Methoden-ID über die kanonische Signatur der Operation, der Abbruchcode über den Namen. Zwei Operationen mit derselben Methoden-ID (M2401) oder zwei Abbrüche einer Transaktion mit demselben Code (M2402) brechen den Build ab. Es gibt keinen stillen Ausweg; eine der beiden muss umbenannt werden. Diese Prüfung läuft erst, wenn alle anderen Regeln erfüllt sind, weil die Signatur ein geprüftes Programm voraussetzt.
 

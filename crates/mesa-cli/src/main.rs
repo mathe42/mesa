@@ -12,7 +12,7 @@ use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term::termcolor::{ColorChoice, StandardStream};
 use codespan_reporting::term::{self, Chars, Config, Styles, StylesWriter};
 use mesa_ir::{lir, pir};
-use mesa_syntax::Diagnostic;
+use mesa_syntax::{Diagnostic, Severity};
 use serde::Deserialize;
 
 pub(crate) const USAGE: &str = "\
@@ -175,6 +175,13 @@ pub(crate) fn compile(path: &Path) -> Result<(Project, lir::Module), ExitCode> {
                     })
                     .collect();
                 let module = mesa_check::lower(&program, &project.name, &sources);
+                // Warnings do not stop the build (ADR 0020).
+                if !program.warnings.is_empty() {
+                    emit(&files, &program.warnings);
+                    let n = program.warnings.len();
+                    let noun = if n == 1 { "Warnung" } else { "Warnungen" };
+                    eprintln!("mesa check: {n} {noun} in {}", project.name);
+                }
                 return Ok((project, module));
             }
             Err(d) => diags = d,
@@ -264,7 +271,11 @@ fn to_codespan(d: &Diagnostic) -> cs::Diagnostic<usize> {
             .iter()
             .map(|l| cs::Label::secondary(l.span.file, l.span.range()).with_message(&l.message)),
     );
-    cs::Diagnostic::error()
+    let diagnostic = match d.severity {
+        Severity::Error => cs::Diagnostic::error(),
+        Severity::Warning => cs::Diagnostic::warning(),
+    };
+    diagnostic
         .with_code(d.code.to_string())
         .with_message(&d.message)
         .with_labels(labels)

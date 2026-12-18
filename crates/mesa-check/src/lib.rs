@@ -4,6 +4,7 @@
 //! codes are listed in `spec/diagnostics.md`. A checked program is lowered
 //! to L-IR with [`lower`].
 
+mod hints;
 mod lower;
 mod ops;
 mod protocol;
@@ -21,6 +22,9 @@ pub use types::*;
 pub struct Program {
     pub schema: Schema,
     pub files: Vec<ast::File>,
+    /// Warnings in source order: reported, but they do not stop the build
+    /// (ADR 0020).
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Program {
@@ -64,12 +68,17 @@ pub fn check(files: Vec<ast::File>) -> Result<Program, Vec<Diagnostic>> {
     }
 
     if diags.is_empty() {
-        let program = Program { schema, files };
+        let mut program = Program {
+            schema,
+            files,
+            warnings: Vec::new(),
+        };
         // Method IDs and abort codes are hashes of the lowered signatures
         // and names; they can only be computed for a correct program.
         let module = lower::lower_without_sources(&program);
         protocol::check(&program, &module, &mut diags);
         if diags.is_empty() {
+            program.warnings = hints::warnings(&program);
             return Ok(program);
         }
         diags.sort_by_key(|d| (d.primary.span.file, d.primary.span.start));
@@ -125,7 +134,62 @@ mod tests {
 
     #[test]
     fn base_is_clean() {
-        run(BASE).unwrap_or_else(|d| panic!("{d:#?}"));
+        let p = run(BASE).unwrap_or_else(|d| panic!("{d:#?}"));
+        assert!(p.warnings.is_empty(), "{:#?}", p.warnings);
+    }
+
+    fn warnings_of(extra: &str) -> Vec<String> {
+        let p = run(&format!("{BASE}\n{extra}")).unwrap_or_else(|d| panic!("{d:#?}"));
+        p.warnings
+            .iter()
+            .map(|w| {
+                assert_eq!(w.code, codes::COVERING_INDEX);
+                w.hint.clone()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn include_rules() {
+        let table = |inc: &str| {
+            format!("table t {{ id: u64 key  a: bool  s: str[..5]  d: i64?  index by_a(a) {inc} }}")
+        };
+        run(&table("include(s, d)")).unwrap_or_else(|d| panic!("{d:#?}"));
+        run(&table("unique include(d)")).unwrap_or_else(|d| panic!("{d:#?}"));
+        assert_eq!(codes_of(&table("include(x)")), vec![codes::UNKNOWN_FIELD]);
+        assert_eq!(
+            codes_of(&table("include(s, s)")),
+            vec![codes::DUPLICATE_NAME]
+        );
+        assert_eq!(codes_of(&table("include(a)")), vec![codes::INCLUDE_IN_KEY]);
+        assert_eq!(codes_of(&table("include(id)")), vec![codes::INCLUDE_IN_KEY]);
+        // `include` is a name everywhere else.
+        run("table t { id: u64 key  include: bool  index by_include(include) include(id2)  id2: i64 }")
+            .unwrap_or_else(|d| panic!("{d:#?}"));
+    }
+
+    #[test]
+    fn covering_index_hint() {
+        let q = "query q(x: Id<a>) -> Seq<R> { b.by_a(a_id = x) |> map { id, p } |> limit 5 }";
+        assert!(warnings_of(q).is_empty(), "id and p are in the key");
+        let rec = "record S { id: Id<b>  n: i64  d: timestamp? }";
+        let q = "query q(x: Id<a>) -> Seq<S> { b.by_a(a_id = x) |> map { id, n, d } |> limit 5 }";
+        assert_eq!(
+            warnings_of(&format!("{rec}\n{q}")),
+            vec![
+                "mit `index by_a(a_id, p) include(n, d)` liest die Abfrage nur den Index; das kostet Platz und macht Schreiben etwas teurer"
+            ]
+        );
+        // With a filter, or through `get`, there is no hint.
+        let q = "query q(x: Id<a>) -> Seq<S> { b.by_a(a_id = x) |> filter n > 1 |> map { id, n, d } |> limit 5 }";
+        assert!(warnings_of(&format!("{rec}\n{q}")).is_empty());
+        let q = "query q(x: Id<b>) -> Option<S> { b.get(x) |> map { id, n, d } }";
+        assert!(warnings_of(&format!("{rec}\n{q}")).is_empty());
+        // A string in the index key: no hint (it is not read back).
+        let q = "table c { id: u64 key  s: str[..5]  n: i64  index by_s(s) }\nrecord U { s: str[..5]  n: i64 }\nquery q() -> Seq<U> { c.by_s() |> map { s, n } |> limit 5 }";
+        assert!(warnings_of(q).is_empty());
+        let q = "table c { id: u64 key  s: str[..5]  n: i64  index by_s(s) }\nrecord U { id: Id<c>  n: i64 }\nquery q() -> Seq<U> { c.by_s() |> map { id, n } |> limit 5 }";
+        assert_eq!(warnings_of(q).len(), 1);
     }
 
     #[test]

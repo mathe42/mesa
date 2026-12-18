@@ -495,10 +495,44 @@ fn table(t: &ast::TableDecl, names: &Names, diags: &mut Vec<Diagnostic>) -> Tabl
                 ));
             }
         }
+        let mut include = Vec::new();
+        for field in &idx.include {
+            let Some(pos) = fields.iter().position(|f| f.name == field.name) else {
+                diags.push(unknown_field(field, table_name));
+                continue;
+            };
+            if let Some(first) = idx.include.iter().find(|f| f.name == field.name)
+                && first.span != field.span
+            {
+                diags.push(duplicate(field, first.span));
+                continue;
+            }
+            let in_key = pos == key || idx.fields.iter().any(|f| f.name == field.name);
+            if in_key {
+                let what = if pos == key {
+                    "der Zeilenschlüssel steht in jedem Indexeintrag"
+                } else {
+                    "es ist ein Feld des Indexschlüssels"
+                };
+                diags.push(Diagnostic::new(
+                    codes::INCLUDE_IN_KEY,
+                    format!(
+                        "`{}` steht schon im Schlüssel von `{table_name}.{}`",
+                        field.name, idx.name.name
+                    ),
+                    field.span,
+                    what,
+                    "`include` nennt nur Felder, die der Indexeintrag sonst nicht enthält; nimm das Feld aus `include`",
+                ));
+                continue;
+            }
+            include.push(pos);
+        }
         indexes.push(IndexDef {
             name: idx.name.name.clone(),
             fields: positions,
             unique: idx.unique,
+            include,
             span: idx.name.span,
         });
     }

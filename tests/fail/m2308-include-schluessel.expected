@@ -1,0 +1,17 @@
+error[M2308]: `created` steht schon im Schlüssel von `todos.by_done`
+  --> m2308-include-schluessel.mesa:9:47
+  |
+9 |   index by_done(done, created) include(title, created)
+  |                                               ^^^^^^^ es ist ein Feld des Indexschlüssels
+  |
+  = hinweis: `include` nennt nur Felder, die der Indexeintrag sonst nicht enthält; nimm das Feld aus `include`
+
+error[M2308]: `id` steht schon im Schlüssel von `todos.by_title`
+   --> m2308-include-schluessel.mesa:10:40
+   |
+10 |   index by_title(title) unique include(id)
+   |                                        ^^ der Zeilenschlüssel steht in jedem Indexeintrag
+   |
+   = hinweis: `include` nennt nur Felder, die der Indexeintrag sonst nicht enthält; nimm das Feld aus `include`
+
+mesa check: 2 Fehler in m2308-include-schluessel

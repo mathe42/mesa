@@ -24,10 +24,19 @@ pub struct Label {
     pub message: String,
 }
 
-/// One compiler error: code, message, primary location, optional secondary
-/// locations and a mandatory hint.
+/// How serious a diagnostic is. An error stops the build, a warning is
+/// only reported (ADR 0020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// One compiler diagnostic: severity, code, message, primary location,
+/// optional secondary locations and a mandatory hint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
+    pub severity: Severity,
     pub code: Code,
     pub message: String,
     pub primary: Label,
@@ -36,6 +45,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// An error.
     pub fn new(
         code: Code,
         message: impl Into<String>,
@@ -44,6 +54,7 @@ impl Diagnostic {
         hint: impl Into<String>,
     ) -> Self {
         Diagnostic {
+            severity: Severity::Error,
             code,
             message: message.into(),
             primary: Label {
@@ -52,6 +63,20 @@ impl Diagnostic {
             },
             secondary: Vec::new(),
             hint: hint.into(),
+        }
+    }
+
+    /// A warning: reported, but the build goes on.
+    pub fn warning(
+        code: Code,
+        message: impl Into<String>,
+        span: Span,
+        label: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Diagnostic {
+            severity: Severity::Warning,
+            ..Diagnostic::new(code, message, span, label, hint)
         }
     }
 
@@ -67,7 +92,8 @@ impl Diagnostic {
 /// The registry of all diagnostic codes.
 ///
 /// Ranges: `M1xxx` lexer and syntax, `M20xx` names and types, `M21xx`
-/// queries, `M22xx` transactions, `M23xx` schema, `M24xx` protocol.
+/// queries, `M22xx` transactions, `M23xx` schema, `M24xx` protocol,
+/// `M25xx` warnings (the build goes on).
 pub mod codes {
     use super::Code;
 
@@ -126,10 +152,17 @@ pub mod codes {
     pub const REF_TARGET: Code = Code(2305);
     pub const ENUM_TOO_LARGE: Code = Code(2306);
     pub const INDEX_KEY_TOO_LONG: Code = Code(2307);
+    pub const INCLUDE_IN_KEY: Code = Code(2308);
 
     // Protocol.
     pub const METHOD_ID_COLLISION: Code = Code(2401);
     pub const ABORT_CODE_COLLISION: Code = Code(2402);
+
+    // Warnings.
+    pub const COVERING_INDEX: Code = Code(2501);
+
+    /// The codes that are warnings; all others are errors.
+    pub const WARNINGS: &[Code] = &[COVERING_INDEX];
 
     /// Every code with a short German title, in ascending order.
     pub const ALL: &[(Code, &str)] = &[
@@ -189,10 +222,18 @@ pub mod codes {
         (ENUM_TOO_LARGE, "Enum mit mehr als 255 Varianten"),
         (INDEX_KEY_TOO_LONG, "Indexschlüssel kann zu lang werden"),
         (
+            INCLUDE_IN_KEY,
+            "`include` nennt ein Feld, das schon im Schlüssel steht",
+        ),
+        (
             METHOD_ID_COLLISION,
             "zwei Operationen haben dieselbe Methoden-ID",
         ),
         (ABORT_CODE_COLLISION, "zwei Abbrüche haben denselben Code"),
+        (
+            COVERING_INDEX,
+            "Abfrage liest jede Zeile, obwohl `include` sie aus dem Index liefern könnte",
+        ),
     ];
 }
 

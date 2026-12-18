@@ -51,7 +51,10 @@ table_decl  = "table" , ident , "{" , { field_decl | index_decl } , "}" ;
 field_decl  = ident , ":" , type , [ "key" | ref_attr ] ;
 ref_attr    = "ref" , ident , "." , ident ;
 index_decl  = "index" , ident , "(" , ident , { "," , ident } , [ "," ] , ")" ,
-              [ "unique" ] ;
+              [ "unique" ] , [ include ] ;
+include     = "include" , "(" , ident , { "," , ident } , [ "," ] , ")" ;
+                                          (* "include" ist nur hier ein Wort,
+                                             sonst ein gewöhnlicher Name (ADR 0020) *)
 
 record_decl = "record" , ident , "{" , { ident , ":" , type } , "}" ;
 
