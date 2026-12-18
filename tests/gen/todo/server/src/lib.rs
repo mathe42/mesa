@@ -5,10 +5,11 @@
 #![forbid(unsafe_code)]
 
 use mesa_runtime::service::{self, AbortCode, Args, MethodKind, Service};
+use mesa_runtime::wire::{self, Reader, Wire};
 use mesa_runtime::{
     Clock, Index, IndexSpec, KeyBuf, Outcome, RoTxn, Rows, RtError, Store, StoreSpec,
-    Table, TableSpec, TxnError, UniqueIndex, Write, get_row, key_exists, prefix_exists,
-    prefix_scan,
+    StoredRow, Table, TableSpec, TxnError, UniqueIndex, Write, get_row, get_row_bytes,
+    key_exists, prefix_exists, prefix_scan, prefix_scan_into, row_error,
 };
 
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,165 @@ pub struct TodoRow {
     pub priority: Priority,
     pub due: Option<i64>,
     pub created: i64,
+}
+
+impl Wire for ListsRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(ListsRow {
+            title: String::from(r.str()?),
+            created: r.i64()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_str(out, &self.title);
+        wire::put_i64(out, *&self.created);
+    }
+}
+
+impl StoredRow for ListsRow {
+    fn fast(bytes: &[u8]) -> Option<Self> {
+        mesa_runtime::wire_row(bytes, <Self as Wire>::read)
+    }
+}
+
+/// Checks a stored row of `lists` as completely as decoding it would
+/// (ADR 0018) and returns where its fields start in the bytes, and
+/// where the last one ends.
+pub fn lists_fields(bytes: &[u8]) -> Option<[usize; 3]> {
+    let mut at = [0usize; 3];
+    mesa_runtime::wire_row(
+        bytes,
+        |r| {
+            at[0] = r.pos();
+            r.str()?;
+            at[1] = r.pos();
+            r.i64()?;
+            at[2] = r.pos();
+            Some(())
+        },
+    )?;
+    Some(at.map(|p| p + 1))
+}
+
+impl Wire for TodosRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(TodosRow {
+            list_id: r.u64()?,
+            title: String::from(r.str()?),
+            done: r.bool()?,
+            priority: match r.variant(3)? {
+                0 => Priority::Low,
+                1 => Priority::Normal,
+                2 => Priority::High,
+                _ => return None,
+            },
+            due: if r.option()? { Some(r.i64()?) } else { None },
+            created: r.i64()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list_id);
+        wire::put_str(out, &self.title);
+        wire::put_bool(out, *&self.done);
+        wire::put_u32(out, *&self.priority as u32);
+        match &self.due {
+            Some(x) => {
+                out.push(1);
+                wire::put_i64(out, *x);
+            }
+
+            None => out.push(0),
+        }
+
+        wire::put_i64(out, *&self.created);
+    }
+}
+
+impl StoredRow for TodosRow {
+    fn fast(bytes: &[u8]) -> Option<Self> {
+        mesa_runtime::wire_row(bytes, <Self as Wire>::read)
+    }
+}
+
+/// Checks a stored row of `todos` as completely as decoding it would
+/// (ADR 0018) and returns where its fields start in the bytes, and
+/// where the last one ends.
+pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]> {
+    let mut at = [0usize; 7];
+    mesa_runtime::wire_row(
+        bytes,
+        |r| {
+            at[0] = r.pos();
+            r.u64()?;
+            at[1] = r.pos();
+            r.str()?;
+            at[2] = r.pos();
+            r.bool()?;
+            at[3] = r.pos();
+            r.variant(3)?;
+            at[4] = r.pos();
+            if r.option()? {
+                r.i64()?;
+            }
+
+            at[5] = r.pos();
+            r.i64()?;
+            at[6] = r.pos();
+            Some(())
+        },
+    )?;
+    Some(at.map(|p| p + 1))
+}
+
+impl Wire for ListRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(ListRow {
+            id: r.u64()?,
+            title: String::from(r.str()?),
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.id);
+        wire::put_str(out, &self.title);
+    }
+}
+
+impl Wire for TodoRow {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(TodoRow {
+            id: r.u64()?,
+            title: String::from(r.str()?),
+            done: r.bool()?,
+            priority: match r.variant(3)? {
+                0 => Priority::Low,
+                1 => Priority::Normal,
+                2 => Priority::High,
+                _ => return None,
+            },
+            due: if r.option()? { Some(r.i64()?) } else { None },
+            created: r.i64()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.id);
+        wire::put_str(out, &self.title);
+        wire::put_bool(out, *&self.done);
+        wire::put_u32(out, *&self.priority as u32);
+        match &self.due {
+            Some(x) => {
+                out.push(1);
+                wire::put_i64(out, *x);
+            }
+
+            None => out.push(0),
+        }
+
+        wire::put_i64(out, *&self.created);
+    }
 }
 
 /// The handles of all tables and indexes, looked up once at start.
@@ -217,6 +377,18 @@ impl Args for AllListsArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
     }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for AllListsArgs {
+    fn read(_r: &mut Reader<'_>) -> Option<Self> {
+        Some(AllListsArgs {})
+    }
+
+    fn write(&self, _out: &mut Vec<u8>) {}
 }
 
 /// `todo.mesa:37:1` (all_lists)
@@ -244,6 +416,34 @@ pub fn all_lists(
     )
 }
 
+/// `all_lists` as bytes: the record fields are copied from the stored row
+/// (ADR 0018). The result is the same as [`all_lists`], encoded.
+pub fn all_lists_into(
+    txn: &RoTxn,
+    db: &Dbs,
+    _a: &AllListsArgs,
+    out: &mut Vec<u8>,
+) -> Result<u16, RtError> {
+    let truncated = prefix_scan_into(
+        txn,
+        &db.lists_by_title,
+        &db.lists,
+        &KeyBuf::new(),
+        100,
+        out,
+        |id, row, out| {
+            let at = lists_fields(row).ok_or_else(|| row_error::<ListsRow>(row))?;
+            if let Some(out) = out {
+                wire::put_u64(out, id);
+                out.extend_from_slice(&row[at[0]..at[1]]);
+            }
+
+            Ok(())
+        },
+    )?;
+    Ok(service::truncated_flag(truncated))
+}
+
 /// The parameters in order; postcard encodes them as a tuple.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenTodosArgs {
@@ -253,6 +453,20 @@ pub struct OpenTodosArgs {
 impl Args for OpenTodosArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for OpenTodosArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(OpenTodosArgs { list: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list);
     }
 }
 
@@ -288,6 +502,34 @@ pub fn open_todos(
     )
 }
 
+/// `open_todos` as bytes: the record fields are copied from the stored row
+/// (ADR 0018). The result is the same as [`open_todos`], encoded.
+pub fn open_todos_into(
+    txn: &RoTxn,
+    db: &Dbs,
+    a: &OpenTodosArgs,
+    out: &mut Vec<u8>,
+) -> Result<u16, RtError> {
+    let truncated = prefix_scan_into(
+        txn,
+        &db.todos_by_list,
+        &db.todos,
+        &KeyBuf::new().id(a.list).bool(false),
+        500,
+        out,
+        |id, row, out| {
+            let at = todos_fields(row).ok_or_else(|| row_error::<TodosRow>(row))?;
+            if let Some(out) = out {
+                wire::put_u64(out, id);
+                out.extend_from_slice(&row[at[1]..at[6]]);
+            }
+
+            Ok(())
+        },
+    )?;
+    Ok(service::truncated_flag(truncated))
+}
+
 /// The parameters in order; postcard encodes them as a tuple.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoneTodosArgs {
@@ -297,6 +539,20 @@ pub struct DoneTodosArgs {
 impl Args for DoneTodosArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for DoneTodosArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(DoneTodosArgs { list: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list);
     }
 }
 
@@ -332,6 +588,34 @@ pub fn done_todos(
     )
 }
 
+/// `done_todos` as bytes: the record fields are copied from the stored row
+/// (ADR 0018). The result is the same as [`done_todos`], encoded.
+pub fn done_todos_into(
+    txn: &RoTxn,
+    db: &Dbs,
+    a: &DoneTodosArgs,
+    out: &mut Vec<u8>,
+) -> Result<u16, RtError> {
+    let truncated = prefix_scan_into(
+        txn,
+        &db.todos_by_list,
+        &db.todos,
+        &KeyBuf::new().id(a.list).bool(true),
+        100,
+        out,
+        |id, row, out| {
+            let at = todos_fields(row).ok_or_else(|| row_error::<TodosRow>(row))?;
+            if let Some(out) = out {
+                wire::put_u64(out, id);
+                out.extend_from_slice(&row[at[1]..at[6]]);
+            }
+
+            Ok(())
+        },
+    )?;
+    Ok(service::truncated_flag(truncated))
+}
+
 /// The parameters in order; postcard encodes them as a tuple.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UrgentTodosArgs {
@@ -341,6 +625,20 @@ pub struct UrgentTodosArgs {
 impl Args for UrgentTodosArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for UrgentTodosArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(UrgentTodosArgs { list: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list);
     }
 }
 
@@ -387,6 +685,20 @@ impl Args for GetTodoArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
     }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for GetTodoArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(GetTodoArgs { todo: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.todo);
+    }
 }
 
 /// `todo.mesa:62:1` (get_todo)
@@ -421,6 +733,29 @@ pub fn get_todo(
     )
 }
 
+/// `get_todo` as bytes: the record fields are copied from the stored row
+/// (ADR 0018). The result is the same as [`get_todo`], encoded.
+pub fn get_todo_into(
+    txn: &RoTxn,
+    db: &Dbs,
+    a: &GetTodoArgs,
+    out: &mut Vec<u8>,
+) -> Result<u16, RtError> {
+    let id: u64 = a.todo;
+    match get_row_bytes(txn, &db.todos, id)? {
+        Some(row) => {
+            let at = todos_fields(row).ok_or_else(|| row_error::<TodosRow>(row))?;
+            out.push(1);
+            wire::put_u64(out, id);
+            out.extend_from_slice(&row[at[1]..at[6]]);
+        }
+
+        None => out.push(0),
+    }
+
+    Ok(0)
+}
+
 /// The parameters in order; postcard encodes them as a tuple.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateListArgs {
@@ -431,6 +766,22 @@ impl Args for CreateListArgs {
     fn check(&self) -> Result<(), String> {
         service::check_str("title", &self.title, 80)?;
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for CreateListArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(CreateListArgs {
+            title: String::from(r.str()?),
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_str(out, &self.title);
     }
 }
 
@@ -508,6 +859,40 @@ impl Args for AddTodoArgs {
     fn check(&self) -> Result<(), String> {
         service::check_str("title", &self.title, 200)?;
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for AddTodoArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(AddTodoArgs {
+            list: r.u64()?,
+            title: String::from(r.str()?),
+            priority: match r.variant(3)? {
+                0 => Priority::Low,
+                1 => Priority::Normal,
+                2 => Priority::High,
+                _ => return None,
+            },
+            due: if r.option()? { Some(r.i64()?) } else { None },
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list);
+        wire::put_str(out, &self.title);
+        wire::put_u32(out, *&self.priority as u32);
+        match &self.due {
+            Some(x) => {
+                out.push(1);
+                wire::put_i64(out, *x);
+            }
+
+            None => out.push(0),
+        }
     }
 }
 
@@ -595,6 +980,24 @@ impl Args for SetDoneArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
     }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for SetDoneArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(SetDoneArgs {
+            todo: r.u64()?,
+            done: r.bool()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.todo);
+        wire::put_bool(out, *&self.done);
+    }
 }
 
 /// Why `set_done` can abort.
@@ -675,6 +1078,24 @@ impl Args for RenameTodoArgs {
         service::check_str("title", &self.title, 200)?;
         Ok(())
     }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for RenameTodoArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(RenameTodoArgs {
+            todo: r.u64()?,
+            title: String::from(r.str()?),
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.todo);
+        wire::put_str(out, &self.title);
+    }
 }
 
 /// Why `rename_todo` can abort.
@@ -752,6 +1173,20 @@ impl Args for DeleteTodoArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
     }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for DeleteTodoArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(DeleteTodoArgs { todo: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.todo);
+    }
 }
 
 /// Why `delete_todo` can abort.
@@ -817,6 +1252,20 @@ pub struct DeleteListArgs {
 impl Args for DeleteListArgs {
     fn check(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    fn fast(payload: &[u8]) -> Option<Self> {
+        wire::exact(payload, <Self as Wire>::read)
+    }
+}
+
+impl Wire for DeleteListArgs {
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        Some(DeleteListArgs { list: r.u64()? })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        wire::put_u64(out, *&self.list);
     }
 }
 
@@ -934,39 +1383,45 @@ impl Service for Server {
     ) -> Result<(), RtError> {
         match method {
             method::ALL_LISTS => {
-                service::query_seq(
+                service::query_into(
                     payload,
                     out,
-                    |a: AllListsArgs| all_lists(txn, dbs, &a),
+                    |a: AllListsArgs, out| all_lists_into(txn, dbs, &a, out),
                 )
             }
 
             method::OPEN_TODOS => {
-                service::query_seq(
+                service::query_into(
                     payload,
                     out,
-                    |a: OpenTodosArgs| open_todos(txn, dbs, &a),
+                    |a: OpenTodosArgs, out| open_todos_into(txn, dbs, &a, out),
                 )
             }
 
             method::DONE_TODOS => {
-                service::query_seq(
+                service::query_into(
                     payload,
                     out,
-                    |a: DoneTodosArgs| done_todos(txn, dbs, &a),
+                    |a: DoneTodosArgs, out| done_todos_into(txn, dbs, &a, out),
                 )
             }
 
             method::URGENT_TODOS => {
-                service::query_seq(
+                service::query_into(
                     payload,
                     out,
-                    |a: UrgentTodosArgs| urgent_todos(txn, dbs, &a),
+                    |a: UrgentTodosArgs, out| Ok(
+                        service::write_rows(out, &urgent_todos(txn, dbs, &a)?),
+                    ),
                 )
             }
 
             method::GET_TODO => {
-                service::query_one(payload, out, |a: GetTodoArgs| get_todo(txn, dbs, &a))
+                service::query_into(
+                    payload,
+                    out,
+                    |a: GetTodoArgs, out| get_todo_into(txn, dbs, &a, out),
+                )
             }
 
             _ => service::respond(out, &service::unknown_method(method)),

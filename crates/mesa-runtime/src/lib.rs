@@ -32,6 +32,9 @@ mod transport;
 pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher};
 pub use env::open_env;
 pub use error::{RtError, TxnError};
+/// The data format of postcard without serde, for generated code
+/// (ADR 0018).
+pub use mesa_proto::wire;
 pub use server::{ServerConfig, main, parse_args, parse_size, run, serve, serve_connection};
 pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
@@ -39,6 +42,7 @@ pub use store::{
     StoreSpec, Table, TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists,
     prefix_exists, prefix_scan, table_rows, unique_entries,
 };
+pub use store::{StoredRow, get_row_bytes, prefix_scan_into, row_error, wire_row};
 
 pub use transport::{
     Connection, MAX_SOCKET_PATH, Peer, Transport, UnixSocket, check_socket_path, connect,

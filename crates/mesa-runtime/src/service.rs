@@ -30,6 +30,13 @@ pub trait Args: Serialize + DeserializeOwned + Send + 'static {
     /// Checks what the type alone does not: string bounds in bytes. The
     /// message names the parameter.
     fn check(&self) -> Result<(), String>;
+
+    /// The arguments read without serde (generated code, ADR 0018), or
+    /// `None` for anything that is not a valid payload; serde then decides
+    /// and reports.
+    fn fast(_payload: &[u8]) -> Option<Self> {
+        None
+    }
 }
 
 /// An abort of a transaction, as a generated error enum.
@@ -79,6 +86,10 @@ pub trait Service: Send + Sync + 'static {
 
 /// Decodes and checks arguments: `BadPayload` on any violation.
 pub fn decode_args<A: Args>(payload: &[u8]) -> Result<A, String> {
+    if let Some(args) = A::fast(payload) {
+        args.check()?;
+        return Ok(args);
+    }
     let args: A =
         payload::decode(payload).map_err(|e| format!("Parameter ungültig kodiert: {e}"))?;
     args.check()?;
@@ -156,6 +167,46 @@ pub fn query_seq<A: Args, T: Serialize>(
             Ok(())
         }
         Err(message) => respond(out, &bad_payload(message)),
+    }
+}
+
+/// Runs a query whose function writes its result payload itself and
+/// returns the response flags: the arguments are decoded and checked, the
+/// `Ok` frame is written around the payload (ADR 0018).
+pub fn query_into<A: Args>(
+    payload: &[u8],
+    out: &mut Vec<u8>,
+    run: impl FnOnce(A, &mut Vec<u8>) -> Result<u16, RtError>,
+) -> Result<(), RtError> {
+    match decode_args(payload) {
+        Ok(args) => {
+            let frame = ResponseFrame::begin(out);
+            let flags = run(args, out)?;
+            frame.finish(out, Status::Ok, flags, 0);
+            Ok(())
+        }
+        Err(message) => respond(out, &bad_payload(message)),
+    }
+}
+
+/// Writes an `Option<R>` result; no flags.
+pub fn write_one<T: mesa_proto::wire::Wire>(out: &mut Vec<u8>, value: &Option<T>) -> u16 {
+    mesa_proto::wire::write_option(value, out);
+    0
+}
+
+/// Writes a `Seq<R>` result; returns the flag `truncated`.
+pub fn write_rows<T: mesa_proto::wire::Wire>(out: &mut Vec<u8>, rows: &Rows<T>) -> u16 {
+    mesa_proto::wire::write_seq(&rows.rows, out);
+    truncated_flag(rows.truncated)
+}
+
+/// The response flags of a `Seq` result.
+pub fn truncated_flag(truncated: bool) -> u16 {
+    if truncated {
+        mesa_proto::frame::FLAG_TRUNCATED
+    } else {
+        0
     }
 }
 

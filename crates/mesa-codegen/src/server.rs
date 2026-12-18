@@ -16,6 +16,7 @@ use proc_macro2::{Literal, TokenStream};
 use quote::quote;
 
 use crate::names::{camel, camel_str, ident, shout, snake};
+use crate::wire::{self, Enc};
 use crate::{CodegenError, ServerDefaults};
 
 /// The source files of the server package.
@@ -47,10 +48,11 @@ pub fn generate(
         #![forbid(unsafe_code)]
 
         use mesa_runtime::service::{self, AbortCode, Args, MethodKind, Service};
+        use mesa_runtime::wire::{self, Reader, Wire};
         use mesa_runtime::{
             Clock, Index, IndexSpec, KeyBuf, Outcome, RoTxn, Rows, RtError, Store, StoreSpec,
-            Table, TableSpec, TxnError, UniqueIndex, Write, get_row, key_exists, prefix_exists,
-            prefix_scan,
+            StoredRow, Table, TableSpec, TxnError, UniqueIndex, Write, get_row, get_row_bytes,
+            key_exists, prefix_exists, prefix_scan, prefix_scan_into, row_error,
         };
         use serde::{Deserialize, Serialize};
 
@@ -163,6 +165,44 @@ pub(crate) fn rust_type(ty: &Type) -> TokenStream {
     }
 }
 
+/// How a value of this type is encoded (ADR 0018).
+pub(crate) fn enc(schema: &Schema, ty: &Type) -> Result<Enc, CodegenError> {
+    Ok(match ty {
+        Type::Bool => Enc::Bool,
+        Type::I64 | Type::Timestamp => Enc::I64,
+        Type::U64 | Type::Id(_) => Enc::U64(None),
+        Type::Str(_) => Enc::Str,
+        Type::Enum(e) => {
+            let def = schema
+                .enums
+                .iter()
+                .find(|x| x.name == *e)
+                .ok_or_else(|| CodegenError(format!("unbekanntes Enum `{e}`")))?;
+            Enc::Enum(camel(e), def.variants.iter().map(|v| camel(v)).collect())
+        }
+        Type::Opt(inner) => Enc::Opt(Box::new(enc(schema, inner)?)),
+    })
+}
+
+/// Whether two types have the same bytes: then a projection may copy a
+/// column into a record field (ADR 0018). String bounds do not matter.
+pub(crate) fn same_bytes(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Bool, Type::Bool) | (Type::Str(_), Type::Str(_)) => true,
+        (Type::I64 | Type::Timestamp, Type::I64 | Type::Timestamp) => true,
+        (Type::U64 | Type::Id(_), Type::U64 | Type::Id(_)) => true,
+        (Type::Enum(x), Type::Enum(y)) => x == y,
+        (Type::Opt(x), Type::Opt(y)) => same_bytes(x, y),
+        _ => false,
+    }
+}
+
+/// The name of the function that checks a stored row and returns the
+/// bounds of its fields.
+pub(crate) fn fields_fn(table: &str) -> proc_macro2::Ident {
+    ident(&format!("{table}_fields"))
+}
+
 pub(crate) fn row_type(table: &str) -> proc_macro2::Ident {
     ident(&format!("{}Row", camel_str(table)))
 }
@@ -240,6 +280,62 @@ fn types(schema: &Schema) -> Result<TokenStream, CodegenError> {
             pub struct #name { #(#fields),* }
         }
     });
+    let mut row_wire = Vec::new();
+    for t in &schema.tables {
+        let name = row_type(&t.name);
+        let mut fields = Vec::new();
+        for f in t.fields.iter().filter(|f| f.name != t.key) {
+            fields.push((snake(&f.name), enc(schema, &f.ty)?));
+        }
+        let wire = wire::impl_wire(&name, &fields);
+        let check = fields_fn(&t.name);
+        let n = fields.len();
+        let bounds = Literal::usize_unsuffixed(n + 1);
+        let marks = fields.iter().enumerate().map(|(i, (_, e))| {
+            let i = Literal::usize_unsuffixed(i);
+            let skip = wire::skip(e);
+            quote! {
+                at[#i] = r.pos();
+                #skip
+            }
+        });
+        let last = Literal::usize_unsuffixed(n);
+        let doc = doc(&format!(
+            "Checks a stored row of `{}` as completely as decoding it would\n\
+             (ADR 0018) and returns where its fields start in the bytes, and\n\
+             where the last one ends.",
+            t.name
+        ));
+        row_wire.push(quote! {
+            #wire
+
+            impl StoredRow for #name {
+                fn fast(bytes: &[u8]) -> Option<Self> {
+                    mesa_runtime::wire_row(bytes, <Self as Wire>::read)
+                }
+            }
+
+            #doc
+            pub fn #check(bytes: &[u8]) -> Option<[usize; #bounds]> {
+                let mut at = [0usize; #bounds];
+                mesa_runtime::wire_row(bytes, |r| {
+                    #(#marks)*
+                    at[#last] = r.pos();
+                    Some(())
+                })?;
+                // Behind the format byte.
+                Some(at.map(|p| p + 1))
+            }
+        });
+    }
+    let mut record_wire = Vec::new();
+    for r in &schema.records {
+        let mut fields = Vec::new();
+        for f in &r.fields {
+            fields.push((snake(&f.name), enc(schema, &f.ty)?));
+        }
+        record_wire.push(wire::impl_wire(&camel(&r.name), &fields));
+    }
     let records = schema.records.iter().map(|r| {
         let name = camel(&r.name);
         let fields = r.fields.iter().map(|f| {
@@ -254,7 +350,7 @@ fn types(schema: &Schema) -> Result<TokenStream, CodegenError> {
             pub struct #name { #(#fields),* }
         }
     });
-    Ok(quote!(#(#enums)* #(#rows)* #(#records)*))
+    Ok(quote!(#(#enums)* #(#rows)* #(#records)* #(#row_wire)* #(#record_wire)*))
 }
 
 fn dbs(schema: &Schema) -> TokenStream {

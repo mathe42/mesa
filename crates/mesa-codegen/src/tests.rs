@@ -72,6 +72,23 @@ fn projections_move_what_they_take_once() {
     assert!(files.lib_rs.contains("copy: row.title.clone(),"));
 }
 
+/// Queries without filter whose record is the key and columns copy bytes;
+/// a query with a filter goes the typed way (ADR 0018).
+#[test]
+fn byte_copy_where_the_record_allows_it() {
+    let (module, plans) = todo();
+    let lib = server::generate(&module, &plans, &defaults())
+        .unwrap()
+        .lib_rs;
+    assert!(lib.contains("pub fn get_todo_into("), "{lib}");
+    assert!(lib.contains("pub fn open_todos_into("));
+    assert!(lib.contains("out.extend_from_slice(&row[at[1]..at[6]]);"));
+    assert!(!lib.contains("pub fn urgent_todos_into("));
+    assert!(lib.contains("service::write_rows(out, &urgent_todos(txn, dbs, &a)?)"));
+    assert!(lib.contains("impl StoredRow for TodosRow"));
+    assert!(lib.contains("pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]>"));
+}
+
 #[test]
 fn sizes() {
     assert_eq!(parse_size("1GiB"), Some(1 << 30));

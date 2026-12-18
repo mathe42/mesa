@@ -10,7 +10,10 @@ use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
 
 use super::expr::{Bound, CurrentRow, Scope, key_var, row_var};
-use super::{doc, field_init, hex_u32, index_field, key_fn, method_consts, row_type, rust_type};
+use super::{
+    doc, enc, field_init, fields_fn, hex_u32, index_field, key_fn, method_consts, row_type,
+    rust_type, same_bytes,
+};
 use crate::CodegenError;
 use crate::names::{camel, ident, shout, snake};
 
@@ -30,20 +33,33 @@ pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream
         let m = shout(name);
         match plan {
             Plan::Query(q) => {
-                items.push(args_struct(&args, &q.params));
-                items.push(query(schema, q, &args)?);
+                items.push(args_struct(schema, &args, &q.params)?);
+                let (typed, copy) = query(schema, q, &args)?;
+                items.push(typed);
                 methods.push(quote!(method::#m => Some(MethodKind::Query)));
-                let helper = match q.take {
-                    Take::One => quote!(query_one),
-                    Take::Limit(_) => quote!(query_seq),
+                // The result straight into the response: by byte copy if
+                // the projection allows it, else typed (ADR 0018).
+                let arm = match copy {
+                    Some(copy) => {
+                        items.push(copy);
+                        let into = ident(&format!("{name}_into"));
+                        quote!(|a: #args, out| #into(txn, dbs, &a, out))
+                    }
+                    None => {
+                        let write = match q.take {
+                            Take::One => quote!(write_one),
+                            Take::Limit(_) => quote!(write_rows),
+                        };
+                        quote!(|a: #args, out| Ok(service::#write(out, &#f(txn, dbs, &a)?)))
+                    }
                 };
                 query_arms.push(quote! {
-                    method::#m => service::#helper(payload, out, |a: #args| #f(txn, dbs, &a))
+                    method::#m => service::query_into(payload, out, #arm)
                 });
             }
             Plan::Txn(t) => {
                 let variant = camel(name);
-                items.push(args_struct(&args, &t.params));
+                items.push(args_struct(schema, &args, &t.params)?);
                 items.push(aborts(t));
                 items.push(txn(schema, t, &args)?);
                 methods.push(quote!(method::#m => Some(MethodKind::Txn)));
@@ -120,7 +136,16 @@ pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream
     })
 }
 
-fn args_struct(name: &Ident, params: &[Param]) -> TokenStream {
+fn args_struct(
+    schema: &lir::Schema,
+    name: &Ident,
+    params: &[Param],
+) -> Result<TokenStream, CodegenError> {
+    let mut encs = Vec::new();
+    for p in params {
+        encs.push((snake(&p.name), enc(schema, &p.ty)?));
+    }
+    let wire = crate::wire::impl_wire(name, &encs);
     let fields = params.iter().map(|p| {
         let n = snake(&p.name);
         let ty = rust_type(&p.ty);
@@ -148,7 +173,7 @@ fn args_struct(name: &Ident, params: &[Param]) -> TokenStream {
             _ => None,
         }
     });
-    quote! {
+    Ok(quote! {
         /// The parameters in order; postcard encodes them as a tuple.
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
         pub struct #name { #(#fields),* }
@@ -158,15 +183,28 @@ fn args_struct(name: &Ident, params: &[Param]) -> TokenStream {
                 #(#checks)*
                 Ok(())
             }
+
+            fn fast(payload: &[u8]) -> Option<Self> {
+                wire::exact(payload, <Self as Wire>::read)
+            }
         }
-    }
+
+        #wire
+    })
 }
 
 fn op_doc(plan: &dyn std::fmt::Display, origin: &lir::Origin, name: &str) -> TokenStream {
     doc(&format!("`{origin}` ({name})\n\n```text\n{plan}```"))
 }
 
-fn query(schema: &lir::Schema, q: &QueryPlan, args: &Ident) -> Result<TokenStream, CodegenError> {
+/// The typed function of a query and, where the projection allows it, the
+/// function that writes the result as bytes into the response
+/// (`<name>_into`, ADR 0018).
+fn query(
+    schema: &lir::Schema,
+    q: &QueryPlan,
+    args: &Ident,
+) -> Result<(TokenStream, Option<TokenStream>), CodegenError> {
     let name = snake(&q.name);
     let record = schema
         .record(&q.record)
@@ -275,9 +313,170 @@ fn query(schema: &lir::Schema, q: &QueryPlan, args: &Ident) -> Result<TokenStrea
     };
     let doc = op_doc(q, &q.origin, &q.name);
     let a = used(uses(&body, "a"), "a");
-    Ok(quote! {
+    let typed = quote! {
         #doc
         pub fn #name(txn: &RoTxn, db: &Dbs, #a: &#args) -> Result<#returns, RtError> {
+            #body
+        }
+    };
+    let copy = match copy_segments(q, table, record)? {
+        Some(segments) => Some(query_into(q, table, &plain, args, &segments)?),
+        None => None,
+    };
+    Ok((typed, copy))
+}
+
+/// A piece of a record in the byte copy: the row key, or the stored bytes
+/// of the columns `from..to` (positions among the non-key fields).
+enum Segment {
+    Key,
+    Cols(usize, usize),
+}
+
+/// The segments of a projection that can copy bytes: no filter, and every
+/// record field is the key or a column with the same bytes. `None`
+/// otherwise.
+fn copy_segments(
+    q: &QueryPlan,
+    table: &lir::Table,
+    record: &lir::Record,
+) -> Result<Option<Vec<Segment>>, CodegenError> {
+    if q.filter.is_some() {
+        return Ok(None);
+    }
+    let columns: Vec<&lir::Field> = table
+        .fields
+        .iter()
+        .filter(|f| f.name != table.key)
+        .collect();
+    let mut segments: Vec<Segment> = Vec::new();
+    for fe in &q.fields {
+        let Expr::Col(c) = &fe.value else {
+            return Ok(None);
+        };
+        // A field the record does not declare: no byte copy.
+        let Some(target) = record.fields.iter().find(|f| f.name == fe.field) else {
+            return Ok(None);
+        };
+        if *c == table.key {
+            if !same_bytes(&target.ty, &Type::U64) {
+                return Ok(None);
+            }
+            segments.push(Segment::Key);
+            continue;
+        }
+        let Some(i) = columns.iter().position(|f| f.name == *c) else {
+            return Ok(None);
+        };
+        if !same_bytes(&target.ty, &columns[i].ty) {
+            return Ok(None);
+        }
+        match segments.last_mut() {
+            Some(Segment::Cols(_, to)) if *to == i => *to = i + 1,
+            _ => segments.push(Segment::Cols(i, i + 1)),
+        }
+    }
+    // The record fields must be the projection, in record order.
+    let projected: Vec<&str> = q.fields.iter().map(|f| f.field.as_str()).collect();
+    let declared: Vec<&str> = record.fields.iter().map(|f| f.name.as_str()).collect();
+    Ok((projected == declared).then_some(segments))
+}
+
+/// `<name>_into`: the result of the query as bytes into `out`, copied
+/// from the stored rows; returns the response flags.
+fn query_into(
+    q: &QueryPlan,
+    table: &lir::Table,
+    plain: &Scope,
+    args: &Ident,
+    segments: &[Segment],
+) -> Result<TokenStream, CodegenError> {
+    let name = ident(&format!("{}_into", snake(&q.name)));
+    let row = row_type(&table.name);
+    let t = snake(&table.name);
+    let check = fields_fn(&table.name);
+    let uses_cols = segments.iter().any(|s| matches!(s, Segment::Cols(..)));
+    let uses_key = segments.iter().any(|s| matches!(s, Segment::Key));
+    let parts = segments.iter().map(|s| match s {
+        Segment::Key => quote!(wire::put_u64(out, id);),
+        Segment::Cols(from, to) => {
+            let (from, to) = (
+                Literal::usize_unsuffixed(*from),
+                Literal::usize_unsuffixed(*to),
+            );
+            quote!(out.extend_from_slice(&row[at[#from]..at[#to]]);)
+        }
+    });
+    let at = if uses_cols {
+        quote!(let at =)
+    } else {
+        quote!()
+    };
+    let checked = quote! {
+        #at #check(row).ok_or_else(|| row_error::<#row>(row))?;
+    };
+    let doc = doc(&format!(
+        "`{}` as bytes: the record fields are copied from the stored row\n\
+         (ADR 0018). The result is the same as [`{}`], encoded.",
+        q.name,
+        snake(&q.name)
+    ));
+    let body = match (&q.source, q.take) {
+        (Source::Fetch { key, .. }, Take::One) => {
+            let key = plain.owned(key)?;
+            quote! {
+                let id: u64 = #key;
+                match get_row_bytes(txn, &db.#t, id)? {
+                    Some(row) => {
+                        #checked
+                        out.push(1);
+                        #(#parts)*
+                    }
+                    None => out.push(0),
+                }
+                Ok(0)
+            }
+        }
+        (Source::PrefixScan { index, key, .. }, Take::Limit(n)) => {
+            let ix = index_field(&table.name, index);
+            let key = plain.key(key)?;
+            let limit = Literal::usize_unsuffixed(n as usize);
+            let id = used(uses_key, "id");
+            quote! {
+                let truncated = prefix_scan_into(
+                    txn,
+                    &db.#ix,
+                    &db.#t,
+                    &#key,
+                    #limit,
+                    out,
+                    |#id, row, out| {
+                        #checked
+                        if let Some(out) = out {
+                            #(#parts)*
+                        }
+                        Ok(())
+                    },
+                )?;
+                Ok(service::truncated_flag(truncated))
+            }
+        }
+        _ => {
+            return Err(CodegenError(format!(
+                "`{}`: Zugriff passt nicht zur Rückgabe",
+                q.name
+            )));
+        }
+    };
+    let a = used(uses(&body, "a"), "a");
+    Ok(quote! {
+        #doc
+        pub fn #name(
+            txn: &RoTxn,
+            db: &Dbs,
+            #a: &#args,
+            out: &mut Vec<u8>,
+        ) -> Result<u16, RtError> {
             #body
         }
     })

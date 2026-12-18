@@ -15,6 +15,7 @@ pub mod api;
 pub mod client;
 mod names;
 pub mod server;
+mod wire;
 
 use std::fmt;
 

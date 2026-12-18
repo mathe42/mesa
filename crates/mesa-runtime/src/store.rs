@@ -9,10 +9,53 @@ use heed::{CommitOrAbort, CommitToken, Env, OnCommit, RoTxn, RwTxn};
 use mesa_clock::{Clock, next_time};
 use mesa_codec::ids::IdPermutation;
 use mesa_codec::key::{KeyBuf, i64_bytes, u64_bytes};
-use mesa_codec::row::{decode_row, encode_row};
+use mesa_codec::row::{FORMAT_POSTCARD, RowError, decode_row, encode_row};
 use mesa_proto::frame::{ErrorCode, RequestId, Response};
+use mesa_proto::wire::{self, Reader};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+/// A stored row type. Generated rows read themselves without serde
+/// ([`StoredRow::fast`], ADR 0018); serde decodes whatever `fast` refuses,
+/// so errors keep their messages. A hand-written row needs only
+/// `impl StoredRow for MyRow {}`.
+pub trait StoredRow: DeserializeOwned {
+    /// The row from its stored bytes, format byte included, or `None`
+    /// for anything that is not a valid row of format `01`.
+    fn fast(_bytes: &[u8]) -> Option<Self> {
+        None
+    }
+}
+
+/// Reads a row of format `01` with `read`: for [`StoredRow::fast`] in
+/// generated code.
+#[inline]
+pub fn wire_row<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> Option<T>) -> Option<T> {
+    match bytes.split_first() {
+        Some((&FORMAT_POSTCARD, fields)) => wire::exact(fields, read),
+        _ => None,
+    }
+}
+
+/// Decodes a stored row: the fast way, else serde with its errors.
+#[inline]
+fn decode_stored<R: StoredRow>(bytes: &[u8]) -> Result<R, RowError> {
+    match R::fast(bytes) {
+        Some(row) => Ok(row),
+        None => decode_row(bytes),
+    }
+}
+
+/// The error for stored bytes that a generated check refused: the error
+/// serde reports for them, as before ADR 0018.
+pub fn row_error<R: StoredRow>(bytes: &[u8]) -> RtError {
+    match decode_row::<R>(bytes) {
+        Err(e) => e.into(),
+        Ok(_) => RtError::Corrupt(
+            "eine Zeile wurde abgelehnt, die serde annimmt (Fehler im Generat)".into(),
+        ),
+    }
+}
 
 use crate::env::open_env;
 use crate::{RtError, TxnError};
@@ -598,11 +641,7 @@ impl Write<'_> {
         Ok(table.ids.id(counter))
     }
 
-    pub fn get_row<R: DeserializeOwned>(
-        &self,
-        table: &Table,
-        id: u64,
-    ) -> Result<Option<R>, RtError> {
+    pub fn get_row<R: StoredRow>(&self, table: &Table, id: u64) -> Result<Option<R>, RtError> {
         get_row(&self.txn, table, id)
     }
 
@@ -686,15 +725,21 @@ fn index_key(fields: &KeyBuf, id: u64) -> Vec<u8> {
 }
 
 /// Reads one row.
-pub fn get_row<R: DeserializeOwned>(
-    txn: &RoTxn,
-    table: &Table,
-    id: u64,
-) -> Result<Option<R>, RtError> {
+pub fn get_row<R: StoredRow>(txn: &RoTxn, table: &Table, id: u64) -> Result<Option<R>, RtError> {
     match table.db.get(txn, &u64_bytes(id))? {
         None => Ok(None),
-        Some(bytes) => Ok(Some(decode_row(bytes)?)),
+        Some(bytes) => Ok(Some(decode_stored(bytes)?)),
     }
+}
+
+/// The stored bytes of one row, format byte included, not decoded: for
+/// the byte copy of a projection (ADR 0018).
+pub fn get_row_bytes<'t>(
+    txn: &'t RoTxn,
+    table: &Table,
+    id: u64,
+) -> Result<Option<&'t [u8]>, RtError> {
+    Ok(table.db.get(txn, &u64_bytes(id))?)
 }
 
 /// An index that a prefix scan can walk: `i/` or `iu/`. Sealed; the two
@@ -763,7 +808,7 @@ type Entries<'t> = Box<dyn Iterator<Item = heed::Result<(&'t [u8], &'t [u8])>> +
 /// another row passes the filter the result is marked `truncated`
 /// (`spec/semantics.md`, section 3.4). `filter` and `map` receive the row
 /// key and the row.
-pub fn prefix_scan<I: ScanIndex, R: DeserializeOwned, T>(
+pub fn prefix_scan<I: ScanIndex, R: StoredRow, T>(
     txn: &RoTxn,
     index: &I,
     table: &Table,
@@ -794,6 +839,55 @@ pub fn prefix_scan<I: ScanIndex, R: DeserializeOwned, T>(
         rows.push(map(id, row));
     }
     Ok(Rows { rows, truncated })
+}
+
+/// [`prefix_scan`] without a filter that writes each row as bytes: the
+/// payload of a `Seq` result (its length, then the records) is appended
+/// to `out`. `each` gets the row key and the stored bytes of a row and
+/// appends its record to the buffer it is given; for the row after the
+/// limit it gets `None` and only checks the row, as `prefix_scan` decodes
+/// it. Returns whether the result is `truncated` (ADR 0018).
+pub fn prefix_scan_into<I: ScanIndex>(
+    txn: &RoTxn,
+    index: &I,
+    table: &Table,
+    prefix: &KeyBuf,
+    limit: usize,
+    out: &mut Vec<u8>,
+    mut each: impl FnMut(u64, &[u8], Option<&mut Vec<u8>>) -> Result<(), RtError>,
+) -> Result<bool, RtError> {
+    // Room for the length as varint; at most `limit` rows follow.
+    let start = out.len();
+    let room = wire::varint_len(limit as u64);
+    out.resize(start + room, 0);
+    let mut count = 0usize;
+    let mut truncated = false;
+    let prefix_len = prefix.as_bytes().len();
+    for entry in entries(txn, index.db(), prefix)? {
+        let (key, value) = entry?;
+        let id = I::row_key(key, value, prefix_len)?;
+        let bytes = table.db.get(txn, &u64_bytes(id))?.ok_or_else(|| {
+            RtError::Corrupt(format!(
+                "Indexeintrag zeigt auf fehlende Zeile {}",
+                table.name
+            ))
+        })?;
+        if count == limit {
+            each(id, bytes, None)?;
+            truncated = true;
+            break;
+        }
+        each(id, bytes, Some(out))?;
+        count += 1;
+    }
+    let mut len = Vec::with_capacity(room);
+    wire::put_u64(&mut len, count as u64);
+    out[start..start + len.len()].copy_from_slice(&len);
+    if len.len() < room {
+        out.copy_within(start + room.., start + len.len());
+        out.truncate(out.len() - (room - len.len()));
+    }
+    Ok(truncated)
 }
 
 /// Whether any index entry starts with `prefix`: `exists` over an index
@@ -838,17 +932,14 @@ pub fn unique_entries(txn: &RoTxn, index: &UniqueIndex) -> Result<Vec<(Vec<u8>, 
 }
 
 /// Every row of a table with its key.
-pub fn table_rows<R: DeserializeOwned>(
-    txn: &RoTxn,
-    table: &Table,
-) -> Result<Vec<(u64, R)>, RtError> {
+pub fn table_rows<R: StoredRow>(txn: &RoTxn, table: &Table) -> Result<Vec<(u64, R)>, RtError> {
     let mut out = Vec::new();
     for entry in table.db.iter(txn)? {
         let (key, value) = entry?;
         let mut r = mesa_codec::key::KeyReader::new(key);
         let id = r.id()?;
         r.finish()?;
-        out.push((id, decode_row(value)?));
+        out.push((id, decode_stored(value)?));
     }
     Ok(out)
 }

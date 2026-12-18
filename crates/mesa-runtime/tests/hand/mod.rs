@@ -10,8 +10,8 @@
 
 use mesa_codec::key::KeyBuf;
 use mesa_runtime::{
-    Index, IndexSpec, RoTxn, Rows, RtError, Store, StoreSpec, Table, TableSpec, TxnError,
-    UniqueIndex, Write, prefix_scan,
+    Index, IndexSpec, RoTxn, Rows, RtError, Store, StoreSpec, StoredRow, Table, TableSpec,
+    TxnError, UniqueIndex, Write, prefix_scan,
 };
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,10 @@ pub struct TodosRow {
     pub due: Option<i64>,
     pub created: i64,
 }
+
+// Hand-written rows decode through serde (ADR 0018).
+impl StoredRow for ListsRow {}
+impl StoredRow for TodosRow {}
 
 /// `record TodoRow`
 #[derive(Clone, Debug, PartialEq, Eq)]
