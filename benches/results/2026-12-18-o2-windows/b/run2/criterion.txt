@@ -1,0 +1,82 @@
+mesa: bereit auf C:/Users/SebastianKrüger/projects/mesa/target/bench/full\todo.sock (Daten in C:/Users/SebastianKrüger/projects/mesa/target/bench/full\mesa)
+bench: PostgreSQL wird nicht gemessen (MESA_BENCH_PG fehlt)
+Benchmarking get_todo/mesa_socket
+Benchmarking get_todo/mesa_socket: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_socket: Collecting 100 samples in estimated 4.0256 s (419k iterations)
+Benchmarking get_todo/mesa_socket: Analyzing
+get_todo/mesa_socket    time:   [8.5987 µs 9.1718 µs 9.8385 µs]
+Found 11 outliers among 100 measurements (11.00%)
+  9 (9.00%) low mild
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking get_todo/mesa_inproc
+Benchmarking get_todo/mesa_inproc: Warming up for 2.0000 s
+Benchmarking get_todo/mesa_inproc: Collecting 100 samples in estimated 4.0019 s (2.2M iterations)
+Benchmarking get_todo/mesa_inproc: Analyzing
+get_todo/mesa_inproc    time:   [1.6540 µs 1.6961 µs 1.7473 µs]
+Found 6 outliers among 100 measurements (6.00%)
+  5 (5.00%) high mild
+  1 (1.00%) high severe
+Benchmarking get_todo/sqlite
+Benchmarking get_todo/sqlite: Warming up for 2.0000 s
+Benchmarking get_todo/sqlite: Collecting 100 samples in estimated 4.0823 s (136k iterations)
+Benchmarking get_todo/sqlite: Analyzing
+get_todo/sqlite         time:   [29.784 µs 30.201 µs 30.611 µs]
+Found 2 outliers among 100 measurements (2.00%)
+  1 (1.00%) low mild
+  1 (1.00%) high mild
+
+Benchmarking open_todos_klein/mesa_socket
+Benchmarking open_todos_klein/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_socket: Collecting 100 samples in estimated 4.6305 s (30k iterations)
+Benchmarking open_todos_klein/mesa_socket: Analyzing
+open_todos_klein/mesa_socket
+                        time:   [150.08 µs 151.65 µs 153.29 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  1 (1.00%) low mild
+  1 (1.00%) high mild
+  1 (1.00%) high severe
+Benchmarking open_todos_klein/mesa_inproc
+Benchmarking open_todos_klein/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_klein/mesa_inproc: Collecting 100 samples in estimated 4.4547 s (45k iterations)
+Benchmarking open_todos_klein/mesa_inproc: Analyzing
+open_todos_klein/mesa_inproc
+                        time:   [91.998 µs 94.652 µs 98.030 µs]
+Found 6 outliers among 100 measurements (6.00%)
+  1 (1.00%) low mild
+  3 (3.00%) high mild
+  2 (2.00%) high severe
+Benchmarking open_todos_klein/sqlite
+Benchmarking open_todos_klein/sqlite: Warming up for 2.0000 s
+Benchmarking open_todos_klein/sqlite: Collecting 100 samples in estimated 4.2688 s (20k iterations)
+Benchmarking open_todos_klein/sqlite: Analyzing
+open_todos_klein/sqlite time:   [205.57 µs 210.21 µs 215.26 µs]
+Found 3 outliers among 100 measurements (3.00%)
+  2 (2.00%) high mild
+  1 (1.00%) high severe
+
+Benchmarking open_todos_gross/mesa_socket
+Benchmarking open_todos_gross/mesa_socket: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_socket: Collecting 100 samples in estimated 6.4707 s (10k iterations)
+Benchmarking open_todos_gross/mesa_socket: Analyzing
+open_todos_gross/mesa_socket
+                        time:   [610.93 µs 619.93 µs 629.81 µs]
+Found 10 outliers among 100 measurements (10.00%)
+  2 (2.00%) low mild
+  8 (8.00%) high mild
+Benchmarking open_todos_gross/mesa_inproc
+Benchmarking open_todos_gross/mesa_inproc: Warming up for 2.0000 s
+Benchmarking open_todos_gross/mesa_inproc: Collecting 100 samples in estimated 5.3663 s (10k iterations)
+Benchmarking open_todos_gross/mesa_inproc: Analyzing
+open_todos_gross/mesa_inproc
+                        time:   [487.35 µs 499.81 µs 512.96 µs]
+Found 4 outliers among 100 measurements (4.00%)
+  4 (4.00%) high mild
+Benchmarking open_todos_gross/sqlite
+Benchmarking open_todos_gross/sqlite: Warming up for 2.0000 s
+
+Warning: Unable to complete 100 samples in 4.0s. You may wish to increase target time to 4.2s, enable flat sampling, or reduce sample count to 60.
+Benchmarking open_todos_gross/sqlite: Collecting 100 samples in estimated 4.1904 s (5050 iterations)
+Benchmarking open_todos_gross/sqlite: Analyzing
+open_todos_gross/sqlite time:   [822.55 µs 855.46 µs 892.95 µs]
+
