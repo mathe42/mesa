@@ -161,12 +161,25 @@ struct Recording {
 type Log = Mutex<Vec<(Vec<u8>, Option<Vec<u8>>)>>;
 
 impl Exchange for Recording {
-    fn exchange(&self, request: &[u8]) -> std::io::Result<Vec<u8>> {
-        let result = self.inner.exchange(request);
-        self.log
-            .lock()
-            .unwrap()
-            .push((request.to_vec(), result.as_ref().ok().cloned()));
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> std::io::Result<R> {
+        let mut sent = Vec::new();
+        let mut received = None;
+        let result = self.inner.exchange(
+            |frame| {
+                let r = request(frame);
+                sent = frame.clone();
+                r
+            },
+            |frame| {
+                received = Some(frame.to_vec());
+                response(frame)
+            },
+        );
+        self.log.lock().unwrap().push((sent, received));
         result
     }
 }

@@ -37,9 +37,16 @@ impl Scripted {
 }
 
 impl Exchange for Scripted {
-    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>> {
-        self.requests.lock().unwrap().push(request.to_vec());
-        Ok(self.responses.lock().unwrap().remove(0))
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
+        let mut frame = Vec::new();
+        request(&mut frame)?;
+        self.requests.lock().unwrap().push(frame);
+        let answer = self.responses.lock().unwrap().remove(0);
+        Ok(response(&answer))
     }
 }
 

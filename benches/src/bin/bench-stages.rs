@@ -279,7 +279,16 @@ fn socket_series(
     let exchange = todo_client::SocketExchange::new(server.socket());
     let empty = empty_call();
     time(calls, &data.keys.todos, |_| {
-        black_box(exchange.exchange(&empty).map_err(|e| e.to_string())?);
+        let len = exchange
+            .exchange(
+                |frame| {
+                    frame.extend_from_slice(&empty);
+                    Ok(())
+                },
+                |answer| answer.len(),
+            )
+            .map_err(|e| e.to_string())?;
+        black_box(len);
         Ok(())
     })
 }

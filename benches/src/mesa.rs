@@ -17,17 +17,34 @@ use crate::{Backend, Page, Row};
 /// (as level 1 of `tests/diff`).
 pub struct InProcess(pub Dispatcher<todo_server::Server>);
 
+thread_local! {
+    /// The request and response frames of calls in this thread, used again
+    /// for every call (ADR 0021).
+    static FRAMES: std::cell::RefCell<(Vec<u8>, Vec<u8>)> = const {
+        std::cell::RefCell::new((Vec::new(), Vec::new()))
+    };
+}
+
 impl Exchange for InProcess {
-    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>> {
-        let (frame, _) = self.0.exchange(request);
-        if frame.is_empty() {
-            Err(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "keine Antwort",
-            ))
-        } else {
-            Ok(frame)
-        }
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
+        FRAMES.with(|frames| {
+            let (req, out) = &mut *frames.borrow_mut();
+            req.clear();
+            request(req)?;
+            self.0.exchange_into(req, out);
+            if out.is_empty() {
+                Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "keine Antwort",
+                ))
+            } else {
+                Ok(response(out))
+            }
+        })
     }
 }
 

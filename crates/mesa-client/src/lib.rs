@@ -31,12 +31,19 @@ use mesa_proto::wire::Wire;
 /// The largest response payload the client accepts: 16 MiB.
 pub const MAX_RESPONSE: u32 = 16 << 20;
 
-/// Turns a request frame into a response frame.
+/// Turns a request frame into a response frame, in buffers of its own
+/// (ADR 0021): `request` writes the frame into a cleared buffer of the
+/// exchange (an error there sends nothing), `response` reads the response
+/// frame where it was received, borrowed, and its result is returned.
 pub trait Exchange: Send + Sync {
-    /// Sends one request frame and returns the response frame. After a
+    /// Sends one request frame and hands over the response frame. After a
     /// refusal (`BadHeader`, `LimitExceeded`) the implementation must not
     /// use the connection again.
-    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>>;
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R>;
 }
 
 #[cfg(unix)]
@@ -57,10 +64,11 @@ pub struct SocketExchange {
     conn: Mutex<Option<Conn>>,
 }
 
-/// An open connection and its read buffer.
+/// An open connection, its read buffer and the buffer of its requests.
 struct Conn {
     stream: UnixStream,
     buf: Vec<u8>,
+    request: Vec<u8>,
 }
 
 /// The size of the read buffer a connection keeps.
@@ -93,6 +101,7 @@ impl SocketExchange {
         Ok(Conn {
             stream,
             buf: vec![0; BUFFER],
+            request: Vec::with_capacity(256),
         })
     }
 
@@ -113,8 +122,11 @@ impl SocketExchange {
         Ok(())
     }
 
-    fn round_trip(&self, conn: &mut Conn, request: &[u8]) -> io::Result<(Vec<u8>, bool)> {
-        self.waiting.write_all(&mut conn.stream, request, switch)?;
+    /// Sends the request in `conn.request` and reads the response into
+    /// `conn.buf`; its length and whether the server ends the connection.
+    fn round_trip(&self, conn: &mut Conn) -> io::Result<(usize, bool)> {
+        self.waiting
+            .write_all(&mut conn.stream, &conn.request, switch)?;
         let mut filled = 0;
         self.fill(conn, &mut filled, RESPONSE_HEADER_LEN)?;
         let head: &[u8; RESPONSE_HEADER_LEN] = conn.buf[..RESPONSE_HEADER_LEN]
@@ -140,32 +152,37 @@ impl SocketExchange {
                 "der Server schickte mehr als eine Antwort",
             ));
         }
-        let frame = conn.buf[..total].to_vec();
-        if conn.buf.len() > BUFFER {
-            conn.buf = vec![0; BUFFER];
-        }
         let finished = header.status == Status::Error
             && matches!(
                 ErrorCode::from_code(header.code),
                 Some(ErrorCode::BadHeader | ErrorCode::LimitExceeded)
             );
-        Ok((frame, finished))
+        Ok((total, finished))
     }
 }
 
 impl Exchange for SocketExchange {
-    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>> {
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
         let mut guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let conn = match guard.as_mut() {
             Some(conn) => conn,
             None => guard.insert(self.connect()?),
         };
-        match self.round_trip(conn, request) {
-            Ok((frame, finished)) => {
+        conn.request.clear();
+        request(&mut conn.request)?;
+        match self.round_trip(conn) {
+            Ok((total, finished)) => {
+                let result = response(&conn.buf[..total]);
                 if finished {
                     *guard = None;
+                } else if conn.buf.len() > BUFFER {
+                    conn.buf = vec![0; BUFFER];
                 }
-                Ok(frame)
+                Ok(result)
             }
             Err(e) => {
                 *guard = None;
@@ -284,23 +301,39 @@ impl<E: Exchange> Client<E> {
         args: &P,
         decode: impl FnOnce(ResponseRef<'_>) -> Result<T, Error<A>>,
     ) -> Result<T, Error<A>> {
-        let mut frame = Vec::with_capacity(64);
-        let header = RequestFrame::begin(&mut frame);
-        mesa_proto::payload::encode_into(args, &mut frame);
-        header
-            .finish(&mut frame, method, request_id)
-            .ok_or_else(|| Error::BadResponse("die Anfrage ist zu groß".into()))?;
-        let bytes = self.exchange.exchange(&frame)?;
-        let response = parse(&bytes).map_err(Error::BadResponse)?;
-        match response.status {
-            Status::Ok => decode(response),
-            Status::Abort => Err(abort(response.code)),
-            Status::Error => Err(Error::Protocol {
-                code: ErrorCode::from_code(response.code).ok_or_else(|| {
-                    Error::<A>::BadResponse(format!("unbekannter Fehlercode {}", response.code))
-                })?,
-                message: String::from_utf8_lossy(response.payload).into_owned(),
-            }),
+        // The request goes into the exchange's buffer, the response is
+        // decoded where it was received (ADR 0021).
+        let too_large = std::cell::Cell::new(false);
+        let result = self.exchange.exchange(
+            |frame| {
+                let header = RequestFrame::begin(frame);
+                mesa_proto::payload::encode_into(args, frame);
+                header.finish(frame, method, request_id).ok_or_else(|| {
+                    too_large.set(true);
+                    io::Error::new(io::ErrorKind::InvalidInput, "die Anfrage ist zu groß")
+                })
+            },
+            |bytes| {
+                let response = parse(bytes).map_err(Error::BadResponse)?;
+                match response.status {
+                    Status::Ok => decode(response),
+                    Status::Abort => Err(abort(response.code)),
+                    Status::Error => Err(Error::Protocol {
+                        code: ErrorCode::from_code(response.code).ok_or_else(|| {
+                            Error::<A>::BadResponse(format!(
+                                "unbekannter Fehlercode {}",
+                                response.code
+                            ))
+                        })?,
+                        message: String::from_utf8_lossy(response.payload).into_owned(),
+                    }),
+                }
+            },
+        );
+        match result {
+            Ok(r) => r,
+            Err(_) if too_large.get() => Err(Error::BadResponse("die Anfrage ist zu groß".into())),
+            Err(e) => Err(Error::Io(e)),
         }
     }
 
