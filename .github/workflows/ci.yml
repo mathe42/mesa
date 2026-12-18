@@ -57,3 +57,26 @@ jobs:
         working-directory: benches
       - run: cargo run --bin bench-check -- --size tiny --server ../target/debug/todo-server --pg "host=/var/run/postgresql dbname=runner"
         working-directory: benches
+
+  # Instructions per call of the in-process path, counted by Valgrind, against
+  # benches/baseline/instructions.tsv (ADR 0017). Counts do not depend on the
+  # load of the runner; a fixed image and compiler keep them comparable.
+  instructions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.98.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: cargo build --release -p mesa-cli
+      - run: target/release/mesa build examples/todo --release
+      - run: cargo build --release --bin bench-stages --bin bench-prepare
+        working-directory: benches
+      - run: ../target/release/bench-prepare --size tiny
+        working-directory: benches
+      - run: bash benches/instructions.sh target/bench/tiny check

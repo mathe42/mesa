@@ -1,0 +1,4 @@
+# Instructions per call of benches/instructions.sh (Valgrind, Linux, CI job
+# `instructions`). One line per series: `series<TAB>instructions_per_call`.
+# Changes only in commits of their own, with a reason and the approval of
+# the user (ADR 0017, E9). Still empty: the first values come from CI.
