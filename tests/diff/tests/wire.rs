@@ -238,7 +238,12 @@ proptest! {
                         row.list_id = list;
                     }
                     w.put_row(&dbs.todos, id, &row)?;
-                    w.index_put(&dbs.todos_by_list, &s::todos_by_list_key(id, &row), id)?;
+                    w.index_put(
+                        &dbs.todos_by_list,
+                        &s::todos_by_list_key(id, &row),
+                        id,
+                        &s::todos_by_list_value(&row),
+                    )?;
                     ids.push(id);
                 }
                 Ok(())

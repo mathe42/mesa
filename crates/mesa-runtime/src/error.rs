@@ -54,6 +54,15 @@ impl fmt::Display for RtError {
             RtError::Format {
                 found: Some(v),
                 expected,
+            } if *v < *expected => write!(
+                f,
+                "die Datenbank hat Formatversion {v}, diese Version von Mesa kennt nur {expected}; \
+                 bei gestopptem Server stellt `<server> --migrate` sie um \
+                 (spec/storage.md, Abschnitt 8)"
+            ),
+            RtError::Format {
+                found: Some(v),
+                expected,
             } => write!(
                 f,
                 "die Datenbank hat Formatversion {v}, diese Version von Mesa kennt nur {expected}"

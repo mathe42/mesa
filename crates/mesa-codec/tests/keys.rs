@@ -375,3 +375,28 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    /// `skip_str` steps over exactly one encoded string, whatever it holds,
+    /// so a later part of an index key reads right (ADR 0020).
+    #[test]
+    fn skip_str_steps_over_one_string(s in "(\\PC|\u{0}){0,12}", n in any::<i64>()) {
+        let key = KeyBuf::new().str(&s).timestamp(n).into_bytes();
+        let mut r = KeyReader::new(&key);
+        r.skip_str().unwrap();
+        prop_assert_eq!(r.timestamp().unwrap(), n);
+        prop_assert!(r.finish().is_ok());
+    }
+}
+
+#[test]
+fn skip_str_refuses_what_str_refuses() {
+    assert!(matches!(
+        KeyReader::new(&[0x61, 0x00, 0x01]).skip_str(),
+        Err(KeyError::InvalidStrEscape(0x01))
+    ));
+    assert!(matches!(
+        KeyReader::new(&[0x61, 0x00]).skip_str(),
+        Err(KeyError::UnexpectedEnd)
+    ));
+}

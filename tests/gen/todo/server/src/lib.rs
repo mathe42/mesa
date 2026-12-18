@@ -22,9 +22,17 @@ pub const SCHEMA_DIGEST: [u8; 32] = [
     103, 252, 81, 80, 169, 155, 20, 217, 234, 220, 141, 139, 92, 130,
 ];
 
+/// The digest of the schema without `include`: what a store of
+/// format version 1 holds (`spec/storage.md`, section 8).
+pub const SCHEMA_DIGEST_FORMAT1: [u8; 32] = [
+    179, 63, 113, 138, 162, 239, 24, 1, 228, 79, 96, 142, 103, 140, 223, 176, 159, 185,
+    103, 252, 81, 80, 169, 155, 20, 217, 234, 220, 141, 139, 92, 130,
+];
+
 /// The databases of the store.
 pub const SPEC: StoreSpec = StoreSpec {
     schema_digest: SCHEMA_DIGEST,
+    format1_digest: SCHEMA_DIGEST_FORMAT1,
     tables: &[
         TableSpec {
             name: "lists",
@@ -298,6 +306,16 @@ pub fn todos_by_list_key(_id: u64, row: &TodosRow) -> KeyBuf {
     KeyBuf::new().id(row.list_id).bool(row.done).timestamp(row.created)
 }
 
+/// The entry value of `lists.by_title`: empty, it has no `include`.
+pub fn lists_by_title_value(_row: &ListsRow) -> Vec<u8> {
+    Vec::new()
+}
+
+/// The entry value of `todos.by_list`: empty, it has no `include`.
+pub fn todos_by_list_value(_row: &TodosRow) -> Vec<u8> {
+    Vec::new()
+}
+
 fn insert_lists(
     w: &mut Write<'_>,
     db: &Dbs,
@@ -305,7 +323,7 @@ fn insert_lists(
     row: &ListsRow,
 ) -> Result<(), RtError> {
     w.put_row(&db.lists, id, row)?;
-    w.unique_put(&db.lists_by_title, &lists_by_title_key(id, row), id)?;
+    w.unique_put(&db.lists_by_title, &lists_by_title_key(id, row), id, &[])?;
     Ok(())
 }
 
@@ -327,7 +345,7 @@ fn insert_todos(
     row: &TodosRow,
 ) -> Result<(), RtError> {
     w.put_row(&db.todos, id, row)?;
-    w.index_put(&db.todos_by_list, &todos_by_list_key(id, row), id)?;
+    w.index_put(&db.todos_by_list, &todos_by_list_key(id, row), id, &[])?;
     Ok(())
 }
 
@@ -339,6 +357,13 @@ fn delete_todos(
 ) -> Result<(), RtError> {
     w.index_remove(&db.todos_by_list, &todos_by_list_key(id, row), id)?;
     w.delete_row(&db.todos, id)?;
+    Ok(())
+}
+
+/// The migration from format version 1 (`spec/storage.md`, section
+/// 8): checks that every row has its entry in each index with
+/// `include` and none is left over, and writes the entry values.
+pub fn migrate_values(_db: &Dbs, _w: &mut Write<'_>) -> Result<(), RtError> {
     Ok(())
 }
 
@@ -1057,7 +1082,7 @@ pub fn set_done(
         );
         if old_key != new_key {
             w.index_remove(&db.todos_by_list, &old_key, id)?;
-            w.index_put(&db.todos_by_list, &new_key, id)?;
+            w.index_put(&db.todos_by_list, &new_key, id, &[])?;
         }
 
         w.put_row(&db.todos, id, &row)?;
@@ -1471,6 +1496,10 @@ impl Service for Server {
             TxnCall::DeleteTodo(a) => service::outcome(delete_todo(w, dbs, a)),
             TxnCall::DeleteList(a) => service::outcome(delete_list(w, dbs, a)),
         }
+    }
+
+    fn migrate_values(dbs: &Dbs, w: &mut Write<'_>) -> Result<(), RtError> {
+        migrate_values(dbs, w)
     }
 }
 

@@ -82,6 +82,14 @@ pub trait Service: Send + Sync + 'static {
         w: &mut Write<'_>,
         call: &Self::TxnCall,
     ) -> Result<Outcome, RtError>;
+
+    /// The migration from format version 1 (`spec/storage.md`, section 8):
+    /// writes the value of every index entry with `include`, after checking
+    /// that every row has its entry and no entry is left over. Without
+    /// `include` there is nothing to write.
+    fn migrate_values(_dbs: &Self::Dbs, _w: &mut Write<'_>) -> Result<(), RtError> {
+        Ok(())
+    }
 }
 
 /// Decodes and checks arguments: `BadPayload` on any violation.

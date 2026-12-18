@@ -18,7 +18,7 @@ use mesa_proto::stream::Waiting;
 use crate::dispatch::{Checked, Dispatcher, ReadSlot};
 use crate::service::Service;
 use crate::transport::{Connection, Transport, UnixSocket};
-use crate::{IdKeys, Store};
+use crate::{IdKeys, Migration, RtError, Store};
 
 /// The settings of a server. Generated code fills them from `mesa.toml`
 /// and the command line.
@@ -207,21 +207,81 @@ pub fn run<S: Service, C: Clock>(config: &ServerConfig, clock: C) -> Result<(), 
         .map_err(|e| format!("{}: {e}", config.socket.display()))
 }
 
+/// Turns the store in `config.data_dir` from format version 1 into 2
+/// (`spec/storage.md`, section 8), with the server stopped. Returns what
+/// was done, or a German message; on any error nothing is changed.
+pub fn migrate<S: Service>(config: &ServerConfig) -> Result<String, String> {
+    let dir = config.data_dir.display();
+    if crate::transport::connect(&config.socket).is_ok() {
+        return Err(format!(
+            "unter {} antwortet ein Server; beende ihn vor der Migration",
+            config.socket.display()
+        ));
+    }
+    let found = Store::open_for_migration(
+        &config.data_dir,
+        config.map_size,
+        &S::SPEC,
+        mesa_clock::SystemClock,
+    )
+    .map_err(|e| format!("{dir}: {e}"))?;
+    let mut store = match found {
+        Migration::Current => {
+            return Ok(format!(
+                "{dir} hat schon Formatversion {}; nichts zu tun",
+                crate::FORMAT_VERSION
+            ));
+        }
+        Migration::Format1(store) => store,
+    };
+    let dbs = S::dbs(&store);
+    store
+        .migrate(|w| S::migrate_values(&dbs, w))
+        .map_err(|e| match e {
+            RtError::Lmdb(mesa_lmdb::Error::MapFull) => format!(
+                "{dir}: die Datenbank ist für die Migration zu klein; \
+                 nichts wurde geändert, versuche es mit einem größeren --map-size"
+            ),
+            e => format!("{dir}: {e}; nichts wurde geändert"),
+        })?;
+    Ok(format!(
+        "{dir} ist auf Formatversion {} umgestellt",
+        crate::FORMAT_VERSION
+    ))
+}
+
 /// The `main` of a generated server: the defaults from `mesa.toml`,
 /// overridden by `--socket`, `--data-dir`, `--map-size` and `--spin-us`.
+/// With `--migrate` it turns the store into the current format version and
+/// ends (`spec/storage.md`, section 8).
 pub fn main<S: Service>(name: &str, defaults: ServerConfig) -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let migrating = args.iter().any(|a| a == "--migrate");
+    args.retain(|a| a != "--migrate");
     let usage = format!(
         "Aufruf: {name} [--socket <pfad>] [--data-dir <pfad>] [--map-size <größe>] \
-         [--spin-us <µs>]\n\n\
+         [--spin-us <µs>] [--migrate]\n\n\
          Standard: --socket {} --data-dir {} --map-size {} --spin-us {}\n\
-         --spin-us: so lange wartet eine Verbindung aktiv, bevor sie blockiert; 0 schaltet das ab",
+         --spin-us: so lange wartet eine Verbindung aktiv, bevor sie blockiert; 0 schaltet das ab\n\
+         --migrate: stellt bei gestopptem Server eine Datenbank von Formatversion 1 auf {} um \
+         und endet; vorher eine Kopie des Datenverzeichnisses anlegen",
         defaults.socket.display(),
         defaults.data_dir.display(),
         defaults.map_size,
-        defaults.spin.as_micros()
+        defaults.spin.as_micros(),
+        crate::FORMAT_VERSION
     );
     match parse_args(defaults, &args) {
+        Ok(Some(config)) if migrating => match migrate::<S>(&config) {
+            Ok(message) => {
+                eprintln!("{name}: {message}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{name}: {message}");
+                std::process::ExitCode::from(1)
+            }
+        },
         Ok(Some(config)) => match run::<S, _>(&config, mesa_clock::SystemClock) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(message) => {

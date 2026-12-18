@@ -8,7 +8,7 @@ use std::path::Path;
 use hand::*;
 use mesa_clock::ManualClock;
 use mesa_lmdb::Env;
-use mesa_runtime::{IdKeys, RtError, Store, StoreSpec, TxnError, table_rows};
+use mesa_runtime::{IdKeys, Migration, RtError, Store, StoreSpec, TxnError, table_rows};
 
 const MAP_SIZE: usize = 10 << 20;
 
@@ -108,7 +108,7 @@ fn another_format_version_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new(0);
     drop(open(dir.path(), &clock));
-    tamper(dir.path(), b"format", &2u32.to_be_bytes());
+    tamper(dir.path(), b"format", &3u32.to_be_bytes());
     let err = Store::open(dir.path(), MAP_SIZE, &SPEC, clock, IdKeys::Random)
         .err()
         .expect("refused");
@@ -116,12 +116,84 @@ fn another_format_version_is_refused() {
         matches!(
             err,
             RtError::Format {
-                found: Some(2),
-                expected: 1
+                found: Some(3),
+                expected: 2
             }
         ),
         "{err}"
     );
+}
+
+/// Format version 1 is refused with the way out (`spec/storage.md`,
+/// section 7); `open_for_migration` takes it, and `migrate` turns it into
+/// format version 2 (ADR 0020).
+#[test]
+fn format_version_1_needs_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = ManualClock::new(0);
+    drop(open(dir.path(), &clock));
+    tamper(dir.path(), b"format", &1u32.to_be_bytes());
+    let err = Store::open(dir.path(), MAP_SIZE, &SPEC, clock.clone(), IdKeys::Random)
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(
+            err,
+            RtError::Format {
+                found: Some(1),
+                expected: 2
+            }
+        ),
+        "{err}"
+    );
+    assert!(err.to_string().contains("--migrate"), "{err}");
+
+    let Migration::Format1(mut store) =
+        Store::open_for_migration(dir.path(), MAP_SIZE, &SPEC, clock.clone()).unwrap()
+    else {
+        panic!("format version 1 expected");
+    };
+    // A failing fill changes nothing.
+    let err = store
+        .migrate(|_| Err(RtError::Corrupt("Test".into())))
+        .unwrap_err();
+    assert!(matches!(err, RtError::Corrupt(_)), "{err}");
+    drop(store);
+    assert!(Store::open(dir.path(), MAP_SIZE, &SPEC, clock.clone(), IdKeys::Random).is_err());
+
+    let Migration::Format1(mut store) =
+        Store::open_for_migration(dir.path(), MAP_SIZE, &SPEC, clock.clone()).unwrap()
+    else {
+        panic!("format version 1 expected");
+    };
+    store.migrate(|_| Ok(())).unwrap();
+    drop(store);
+    Store::open(dir.path(), MAP_SIZE, &SPEC, clock.clone(), IdKeys::Random).unwrap();
+    assert!(matches!(
+        Store::open_for_migration(dir.path(), MAP_SIZE, &SPEC, clock).unwrap(),
+        Migration::Current
+    ));
+}
+
+/// The migration never creates a database, and refuses another schema.
+#[test]
+fn the_migration_refuses_what_it_cannot_turn() {
+    let empty = tempfile::tempdir().unwrap();
+    let clock = ManualClock::new(0);
+    assert!(matches!(
+        Store::open_for_migration(empty.path(), MAP_SIZE, &SPEC, clock.clone()),
+        Err(RtError::NotMesa(_))
+    ));
+    assert!(!empty.path().join("data.mdb").exists());
+
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path(), &clock));
+    tamper(dir.path(), b"format", &1u32.to_be_bytes());
+    tamper(dir.path(), b"schema", &[7u8; 32]);
+    assert!(matches!(
+        Store::open_for_migration(dir.path(), MAP_SIZE, &SPEC, clock),
+        Err(RtError::SchemaMismatch { .. })
+    ));
 }
 
 #[test]

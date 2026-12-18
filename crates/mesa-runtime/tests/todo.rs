@@ -178,16 +178,16 @@ impl Both {
         assert_eq!(lists.len(), self.interp.len("lists"));
         assert_eq!(todos.len(), self.interp.len("todos"));
 
-        let mut expected: Vec<(Vec<u8>, u64)> = lists
+        let mut expected: Vec<(Vec<u8>, u64, Vec<u8>)> = lists
             .iter()
-            .map(|(id, row)| (lists_by_title_key(row).into_bytes(), *id))
+            .map(|(id, row)| (lists_by_title_key(row).into_bytes(), *id, Vec::new()))
             .collect();
         expected.sort();
         assert_eq!(by_title, expected, "iu/lists/by_title");
 
-        let mut expected: Vec<Vec<u8>> = todos
+        let mut expected: Vec<(Vec<u8>, Vec<u8>)> = todos
             .iter()
-            .map(|(id, row)| todos_by_list_key(row).id(*id).into_bytes())
+            .map(|(id, row)| (todos_by_list_key(row).id(*id).into_bytes(), Vec::new()))
             .collect();
         expected.sort();
         assert_eq!(by_list, expected, "i/todos/by_list");

@@ -81,11 +81,17 @@ impl Spec {
     }
 
     /// Identifies the data set; a prepared directory with another stamp is
-    /// prepared again.
+    /// prepared again. It names the storage format version, so a store of
+    /// another version is never opened (ADR 0020).
     pub fn stamp(&self) -> String {
         format!(
-            "mesa-bench data v1 {}: {}x{} + {}x{}, seed {SEED:#x}",
-            self.name, self.small_lists, self.small_size, self.large_lists, self.large_size
+            "mesa-bench data v1 {}: {}x{} + {}x{}, seed {SEED:#x}, Format {}",
+            self.name,
+            self.small_lists,
+            self.small_size,
+            self.large_lists,
+            self.large_size,
+            mesa_runtime::FORMAT_VERSION
         )
     }
 

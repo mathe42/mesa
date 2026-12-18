@@ -29,7 +29,10 @@ use mesa_clock::ManualClock;
 use mesa_proto::frame::{RESPONSE_HEADER_LEN, RequestId, ResponseHeader, Status};
 use mesa_runtime::{IdKeys, Store, index_entries, table_rows, unique_entries};
 use todo_client::{Error, ListsId, Priority, SocketExchange, TodoClient, TodosId, method as m};
-use todo_server::{Dbs, ListsRow, TodosRow, lists_by_title_key, todos_by_list_key};
+use todo_server::{
+    Dbs, ListsRow, TodosRow, lists_by_title_key, lists_by_title_value, todos_by_list_key,
+    todos_by_list_value,
+};
 
 use crate::MAP_SIZE;
 
@@ -413,15 +416,16 @@ pub fn check_store(data_dir: &Path, journal: &Journal) -> Result<Report, String>
         .map_err(rt)?;
 
     // Indexes match their tables exactly.
-    let expected: BTreeSet<Vec<u8>> = todos
+    // With their values: the entry value of `include` (ADR 0020).
+    let expected: BTreeSet<(Vec<u8>, Vec<u8>)> = todos
         .iter()
         .map(|(id, row)| {
             let mut k = todos_by_list_key(*id, row).into_bytes();
             k.extend_from_slice(&id.to_be_bytes());
-            k
+            (k, todos_by_list_value(row))
         })
         .collect();
-    let actual: BTreeSet<Vec<u8>> = by_list.into_iter().collect();
+    let actual: BTreeSet<(Vec<u8>, Vec<u8>)> = by_list.into_iter().collect();
     if expected != actual {
         return Err(format!(
             "i/todos/by_list passt nicht zu t/todos: {} fehlen, {} zu viel",
@@ -429,11 +433,17 @@ pub fn check_store(data_dir: &Path, journal: &Journal) -> Result<Report, String>
             actual.difference(&expected).count()
         ));
     }
-    let expected: BTreeSet<(Vec<u8>, u64)> = lists
+    let expected: BTreeSet<(Vec<u8>, u64, Vec<u8>)> = lists
         .iter()
-        .map(|(id, row)| (lists_by_title_key(*id, row).into_bytes(), *id))
+        .map(|(id, row)| {
+            (
+                lists_by_title_key(*id, row).into_bytes(),
+                *id,
+                lists_by_title_value(row),
+            )
+        })
         .collect();
-    let actual: BTreeSet<(Vec<u8>, u64)> = by_title.into_iter().collect();
+    let actual: BTreeSet<(Vec<u8>, u64, Vec<u8>)> = by_title.into_iter().collect();
     if expected != actual {
         return Err(format!(
             "iu/lists/by_title passt nicht zu t/lists: {} fehlen, {} zu viel",

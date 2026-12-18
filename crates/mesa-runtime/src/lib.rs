@@ -33,14 +33,20 @@ pub use error::{RtError, TxnError};
 /// The data format of postcard without serde, for generated code
 /// (ADR 0018).
 pub use mesa_proto::wire;
-pub use server::{ServerConfig, main, parse_args, parse_size, run, serve, serve_connection};
+pub use server::{
+    ServerConfig, main, migrate, parse_args, parse_size, run, serve, serve_connection,
+};
 pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
-    FORMAT_VERSION, IdKeys, Index, IndexSpec, Outcome, RequestEntry, Rows, ScanIndex, Store,
-    StoreSpec, Table, TableSpec, UniqueIndex, Write, get_row, index_entries, key_exists,
-    prefix_exists, prefix_scan, table_rows, unique_entries,
+    FORMAT_VERSION, FORMAT_VERSION_1, IdKeys, Index, IndexEntry, IndexSpec, Migration, Outcome,
+    RequestEntry, Rows, ScanIndex, Store, StoreSpec, Table, TableSpec, UniqueEntry, UniqueIndex,
+    Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan, table_rows,
+    unique_entries,
 };
-pub use store::{StoredRow, get_row_bytes, prefix_scan_into, row_error, wire_row};
+pub use store::{
+    StoredRow, get_row_bytes, prefix_scan_entries, prefix_scan_entries_into, prefix_scan_into,
+    row_error, wire_row,
+};
 
 pub use transport::{
     Connection, MAX_SOCKET_PATH, Peer, Transport, UnixSocket, check_socket_path, connect,
@@ -48,8 +54,8 @@ pub use transport::{
 
 /// The clock of a server: generated code needs no direct dependency.
 pub use mesa_clock::{Clock, SystemClock};
-/// Key building for generated code (`spec/keys.md`).
-pub use mesa_codec::key::KeyBuf;
+/// Key building and reading for generated code (`spec/keys.md`).
+pub use mesa_codec::key::{KeyBuf, KeyReader};
 /// A response as the generated `Service` answers it.
 pub use mesa_proto::frame::Response;
 /// The default spin before a connection blocks (ADR 0017).

@@ -24,6 +24,8 @@ pub const SCHEMA_DIGEST: [u8; 32] = [
 
 pub const SPEC: StoreSpec = StoreSpec {
     schema_digest: SCHEMA_DIGEST,
+    // The TODO app here has no `include`: the same digest in format 1.
+    format1_digest: SCHEMA_DIGEST,
     tables: &[
         TableSpec {
             name: "lists",
@@ -163,12 +165,12 @@ pub fn todos_by_list_key(row: &TodosRow) -> KeyBuf {
 
 fn insert_lists(w: &mut Write, db: &Dbs, id: u64, row: &ListsRow) -> Result<(), RtError> {
     w.put_row(&db.lists, id, row)?;
-    w.unique_put(&db.lists_by_title, &lists_by_title_key(row), id)
+    w.unique_put(&db.lists_by_title, &lists_by_title_key(row), id, &[])
 }
 
 fn insert_todos(w: &mut Write, db: &Dbs, id: u64, row: &TodosRow) -> Result<(), RtError> {
     w.put_row(&db.todos, id, row)?;
-    w.index_put(&db.todos_by_list, &todos_by_list_key(row), id)
+    w.index_put(&db.todos_by_list, &todos_by_list_key(row), id, &[])
 }
 
 /// Replaces a row of `todos`. An index entry moves only if its fields
@@ -184,7 +186,7 @@ fn update_todos(
     let (old_key, new_key) = (todos_by_list_key(old), todos_by_list_key(new));
     if old_key != new_key {
         w.index_remove(&db.todos_by_list, &old_key, id)?;
-        w.index_put(&db.todos_by_list, &new_key, id)?;
+        w.index_put(&db.todos_by_list, &new_key, id, &[])?;
     }
     w.put_row(&db.todos, id, new)
 }

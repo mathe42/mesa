@@ -60,7 +60,11 @@ use crate::{RtError, TxnError};
 
 /// The storage format version this runtime reads and writes
 /// (`spec/storage.md`).
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
+
+/// The format version before `include`; `--migrate` turns it into
+/// [`FORMAT_VERSION`] (`spec/storage.md`, section 8; ADR 0020).
+pub const FORMAT_VERSION_1: u32 = 1;
 
 /// A database with byte keys and byte values.
 pub(crate) type Db = mesa_lmdb::Db;
@@ -85,6 +89,9 @@ fn idkey_key(table: &str) -> Vec<u8> {
 #[derive(Clone, Copy, Debug)]
 pub struct StoreSpec {
     pub schema_digest: [u8; 32],
+    /// The digest of the same schema without `include`: what a database
+    /// of format version 1 stores (`spec/storage.md`, section 8).
+    pub format1_digest: [u8; 32],
     pub tables: &'static [TableSpec],
 }
 
@@ -148,7 +155,8 @@ pub struct Index {
     db: Db,
 }
 
-/// A unique index `iu/<table>/<index>`: key = fields, value = row key.
+/// A unique index `iu/<table>/<index>`: key = fields, value = row key,
+/// then the entry value of `include` if the index has one.
 #[derive(Clone, Copy, Debug)]
 pub struct UniqueIndex {
     db: Db,
@@ -161,6 +169,14 @@ pub struct Rows<T> {
     pub truncated: bool,
 }
 
+/// What [`Store::open_for_migration`] found.
+pub enum Migration<C> {
+    /// Format version 2 with this schema: nothing to do.
+    Current,
+    /// Format version 1 of the same schema, opened for [`Store::migrate`].
+    Format1(Store<C>),
+}
+
 /// An open store.
 pub struct Store<C> {
     env: Env,
@@ -169,6 +185,10 @@ pub struct Store<C> {
     dbs: HashMap<String, Db>,
     ids: HashMap<&'static str, IdPermutation>,
     clock: C,
+    /// The format version found or created: [`FORMAT_VERSION`], or
+    /// [`FORMAT_VERSION_1`] only when opened for the migration.
+    format: u32,
+    schema_digest: [u8; 32],
 }
 
 impl<C: Clock> Store<C> {
@@ -181,9 +201,75 @@ impl<C: Clock> Store<C> {
         clock: C,
         keys: IdKeys<'_>,
     ) -> Result<Self, RtError> {
+        std::fs::create_dir_all(dir).map_err(RtError::Io)?;
+        Self::open_as(dir, map_size, spec, clock, keys, false)
+    }
+
+    /// Opens an existing store for the migration from format version 1
+    /// (`spec/storage.md`, section 8): [`Migration::Current`] if it already
+    /// has format version 2 and this schema, [`Migration::Format1`] if it
+    /// has format version 1 and the same schema without `include`.
+    /// Anything else is refused; nothing is created or changed.
+    pub fn open_for_migration(
+        dir: &Path,
+        map_size: usize,
+        spec: &StoreSpec,
+        clock: C,
+    ) -> Result<Migration<C>, RtError> {
+        if !dir.join("data.mdb").is_file() {
+            return Err(RtError::NotMesa(dir.to_path_buf()));
+        }
+        let store = Self::open_as(dir, map_size, spec, clock, IdKeys::Random, true)?;
+        Ok(if store.format == FORMAT_VERSION {
+            Migration::Current
+        } else {
+            Migration::Format1(store)
+        })
+    }
+
+    /// Turns a store opened with [`Store::open_for_migration`] into format
+    /// version 2, in one write transaction: `fill` writes the values of
+    /// every index with `include` (generated code), then `format` and
+    /// `schema` follow, and everything is committed synchronously. If
+    /// anything fails, nothing is written.
+    pub fn migrate(
+        &mut self,
+        fill: impl FnOnce(&mut Write<'_>) -> Result<(), RtError>,
+    ) -> Result<(), RtError> {
+        if self.format != FORMAT_VERSION_1 {
+            return Err(RtError::Format {
+                found: Some(self.format),
+                expected: FORMAT_VERSION_1,
+            });
+        }
+        let txn = self.env.write_txn()?;
+        let mut w = Write {
+            txn,
+            catalog: self.catalog,
+            now: 0,
+        };
+        if let Err(e) = fill(&mut w) {
+            w.txn.abort();
+            return Err(e);
+        }
+        let Write { mut txn, .. } = w;
+        txn.put(self.catalog, KEY_FORMAT, &FORMAT_VERSION.to_be_bytes())?;
+        txn.put(self.catalog, KEY_SCHEMA, &self.schema_digest)?;
+        txn.commit()?;
+        self.format = FORMAT_VERSION;
+        Ok(())
+    }
+
+    fn open_as(
+        dir: &Path,
+        map_size: usize,
+        spec: &StoreSpec,
+        clock: C,
+        keys: IdKeys<'_>,
+        migrating: bool,
+    ) -> Result<Self, RtError> {
         let names = spec.database_names();
         let max_dbs = u32::try_from(names.len()).expect("few databases");
-        std::fs::create_dir_all(dir).map_err(RtError::Io)?;
         let env = Env::open(dir, map_size, max_dbs)?;
 
         // The main database lists the named ones; empty means new.
@@ -197,10 +283,13 @@ impl<C: Clock> Store<C> {
             empty
         };
 
-        let dbs = if fresh {
-            create(&env, spec, &names, keys)?
+        if fresh && migrating {
+            return Err(RtError::NotMesa(dir.to_path_buf()));
+        }
+        let (dbs, format) = if fresh {
+            (create(&env, spec, &names, keys)?, FORMAT_VERSION)
         } else {
-            open_existing(&env, spec, &names, dir)?
+            open_existing(&env, spec, &names, dir, migrating)?
         };
         let dbs: HashMap<String, Db> = names.into_iter().zip(dbs).collect();
         let catalog = dbs[CATALOG];
@@ -240,6 +329,8 @@ impl<C: Clock> Store<C> {
             dbs,
             ids,
             clock,
+            format,
+            schema_digest: spec.schema_digest,
         })
     }
 
@@ -531,16 +622,18 @@ fn create(
 }
 
 /// Opens an existing store: catalog first, then format, schema and every
-/// database.
+/// database. With `migrating`, format version 1 of the same schema
+/// without `include` is accepted too. Returns the format version.
 fn open_existing(
     env: &Env,
     spec: &StoreSpec,
     names: &[String],
     dir: &Path,
-) -> Result<Vec<Db>, RtError> {
+    migrating: bool,
+) -> Result<(Vec<Db>, u32), RtError> {
     let dir: PathBuf = dir.to_path_buf();
     let mut rtxn = env.read_txn()?;
-    {
+    let format = {
         let catalog = rtxn.open_db(Some(CATALOG))?.ok_or(RtError::NotMesa(dir))?;
         let format = match rtxn.get(catalog, KEY_FORMAT)? {
             None => None,
@@ -550,24 +643,26 @@ fn open_existing(
                 })?))
             }
         };
-        if format != Some(FORMAT_VERSION) {
-            return Err(RtError::Format {
-                found: format,
-                expected: FORMAT_VERSION,
-            });
-        }
+        let expected = match format {
+            Some(FORMAT_VERSION) => spec.schema_digest,
+            Some(FORMAT_VERSION_1) if migrating => spec.format1_digest,
+            _ => {
+                return Err(RtError::Format {
+                    found: format,
+                    expected: FORMAT_VERSION,
+                });
+            }
+        };
         let stored: [u8; 32] = rtxn
             .get(catalog, KEY_SCHEMA)?
             .ok_or_else(|| missing("schema"))?
             .try_into()
             .map_err(|_| RtError::Corrupt("`schema` hat nicht 32 Bytes".into()))?;
-        if stored != spec.schema_digest {
-            return Err(RtError::SchemaMismatch {
-                stored,
-                expected: spec.schema_digest,
-            });
+        if stored != expected {
+            return Err(RtError::SchemaMismatch { stored, expected });
         }
-    }
+        format.expect("checked above")
+    };
     let mut dbs = Vec::new();
     for name in names {
         dbs.push(
@@ -576,7 +671,7 @@ fn open_existing(
         );
     }
     rtxn.commit()?;
-    Ok(dbs)
+    Ok((dbs, format))
 }
 
 /// The write transaction handed to a transaction body.
@@ -622,10 +717,33 @@ impl Write<'_> {
         Ok(self.txn.del(table.db, &u64_bytes(id))?)
     }
 
-    /// Adds the entry of row `id` with these index values.
-    pub fn index_put(&mut self, index: &Index, fields: &KeyBuf, id: u64) -> Result<(), RtError> {
-        self.txn.put(index.db, &index_key(fields, id), &[])?;
+    /// Adds or overwrites the entry of row `id` with these index values;
+    /// `value` is the entry value of `include`, empty without
+    /// (`spec/storage.md`, section 4.1).
+    pub fn index_put(
+        &mut self,
+        index: &Index,
+        fields: &KeyBuf,
+        id: u64,
+        value: &[u8],
+    ) -> Result<(), RtError> {
+        self.txn.put(index.db, &index_key(fields, id), value)?;
         Ok(())
+    }
+
+    /// Whether the entry of row `id` with these index values exists.
+    pub fn index_has(&self, index: &Index, fields: &KeyBuf, id: u64) -> Result<bool, RtError> {
+        Ok(self.txn.get(index.db, &index_key(fields, id))?.is_some())
+    }
+
+    /// The number of entries of an index: for the migration.
+    pub fn index_len<I: ScanIndex>(&self, index: &I) -> Result<usize, RtError> {
+        let mut n = 0;
+        for entry in self.txn.iter(index.db(), b"")? {
+            entry?;
+            n += 1;
+        }
+        Ok(n)
     }
 
     /// Removes the entry of row `id` with these index values.
@@ -641,22 +759,27 @@ impl Write<'_> {
     pub fn unique_get(&self, index: &UniqueIndex, fields: &KeyBuf) -> Result<Option<u64>, RtError> {
         match self.txn.get(index.db, fields.as_bytes())? {
             None => Ok(None),
-            Some(bytes) => {
-                let mut r = mesa_codec::key::KeyReader::new(bytes);
-                let id = r.id()?;
-                r.finish()?;
-                Ok(Some(id))
-            }
+            Some(bytes) => Ok(Some(UniqueIndex::row_key(b"", bytes, 0)?)),
         }
     }
 
+    /// Adds or overwrites the entry with these index values: the row key,
+    /// then `value`, the entry value of `include` (empty without).
     pub fn unique_put(
         &mut self,
         index: &UniqueIndex,
         fields: &KeyBuf,
         id: u64,
+        value: &[u8],
     ) -> Result<(), RtError> {
-        self.txn.put(index.db, fields.as_bytes(), &u64_bytes(id))?;
+        if value.is_empty() {
+            self.txn.put(index.db, fields.as_bytes(), &u64_bytes(id))?;
+        } else {
+            let mut v = Vec::with_capacity(8 + value.len());
+            v.extend_from_slice(&u64_bytes(id));
+            v.extend_from_slice(value);
+            self.txn.put(index.db, fields.as_bytes(), &v)?;
+        }
         Ok(())
     }
 
@@ -713,6 +836,10 @@ pub trait ScanIndex: sealed::Sealed {
     /// `prefix_len` bytes.
     #[doc(hidden)]
     fn row_key(key: &[u8], value: &[u8], prefix_len: usize) -> Result<u64, RtError>;
+    /// The entry value of `include` (`spec/storage.md`, section 4.1),
+    /// empty without.
+    #[doc(hidden)]
+    fn include(value: &[u8]) -> &[u8];
 }
 
 mod sealed {
@@ -734,6 +861,11 @@ impl ScanIndex for Index {
             .map(|start| u64::from_be_bytes(key[start..].try_into().expect("8 bytes")))
             .ok_or_else(|| RtError::Corrupt("Indexeintrag ohne Zeilenschlüssel".into()))
     }
+
+    /// `i/`: the whole value.
+    fn include(value: &[u8]) -> &[u8] {
+        value
+    }
 }
 
 impl ScanIndex for UniqueIndex {
@@ -741,12 +873,19 @@ impl ScanIndex for UniqueIndex {
         self.db
     }
 
-    /// `iu/`: the value is the row key.
+    /// `iu/`: the value starts with the row key.
     fn row_key(_key: &[u8], value: &[u8], _prefix_len: usize) -> Result<u64, RtError> {
         value
-            .try_into()
-            .map(u64::from_be_bytes)
-            .map_err(|_| RtError::Corrupt("Wert eines eindeutigen Index hat nicht 8 Bytes".into()))
+            .get(..8)
+            .map(|k| u64::from_be_bytes(k.try_into().expect("8 bytes")))
+            .ok_or_else(|| {
+                RtError::Corrupt("Wert eines eindeutigen Index hat weniger als 8 Bytes".into())
+            })
+    }
+
+    /// `iu/`: what follows the row key.
+    fn include(value: &[u8]) -> &[u8] {
+        value.get(8..).unwrap_or_default()
     }
 }
 
@@ -850,6 +989,74 @@ pub fn prefix_scan_into<I: ScanIndex>(
     Ok(truncated)
 }
 
+/// The entries of an index whose keys start with `prefix`, in index
+/// order, without reading the table: the building block of `IndexOnly`
+/// (ADR 0020). `map` gets the row key, the key of the entry and its
+/// `include` value; at most `limit` records are made, and if another entry
+/// follows, the result is `truncated` (`spec/semantics.md`, section 3.4).
+pub fn prefix_scan_entries<I: ScanIndex, T>(
+    txn: &(impl Read + ?Sized),
+    index: &I,
+    prefix: &KeyBuf,
+    limit: usize,
+    mut map: impl FnMut(u64, &[u8], &[u8]) -> Result<T, RtError>,
+) -> Result<Rows<T>, RtError> {
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    let prefix_len = prefix.as_bytes().len();
+    for entry in entries(txn, index.db(), prefix)? {
+        let (key, value) = entry?;
+        let id = I::row_key(key, value, prefix_len)?;
+        let record = map(id, key, I::include(value))?;
+        if rows.len() == limit {
+            truncated = true;
+            break;
+        }
+        rows.push(record);
+    }
+    Ok(Rows { rows, truncated })
+}
+
+/// [`prefix_scan_entries`] as bytes: the payload of a `Seq` result is
+/// appended to `out`, as in [`prefix_scan_into`]. `each` gets the row key,
+/// the key of the entry and its `include` value, and appends the record to
+/// the buffer it is given; for the entry after the limit it gets `None`
+/// and only checks the entry. Returns whether the result is `truncated`.
+pub fn prefix_scan_entries_into<I: ScanIndex>(
+    txn: &(impl Read + ?Sized),
+    index: &I,
+    prefix: &KeyBuf,
+    limit: usize,
+    out: &mut Vec<u8>,
+    mut each: impl FnMut(u64, &[u8], &[u8], Option<&mut Vec<u8>>) -> Result<(), RtError>,
+) -> Result<bool, RtError> {
+    let start = out.len();
+    let room = wire::varint_len(limit as u64);
+    out.resize(start + room, 0);
+    let mut count = 0usize;
+    let mut truncated = false;
+    let prefix_len = prefix.as_bytes().len();
+    for entry in entries(txn, index.db(), prefix)? {
+        let (key, value) = entry?;
+        let id = I::row_key(key, value, prefix_len)?;
+        if count == limit {
+            each(id, key, I::include(value), None)?;
+            truncated = true;
+            break;
+        }
+        each(id, key, I::include(value), Some(out))?;
+        count += 1;
+    }
+    let mut len = [0u8; 10];
+    let n = wire::varint_into(&mut len, count as u64);
+    out[start..start + n].copy_from_slice(&len[..n]);
+    if n < room {
+        out.copy_within(start + room.., start + n);
+        out.truncate(out.len() - (room - n));
+    }
+    Ok(truncated)
+}
+
 /// Whether any index entry starts with `prefix`: `exists` over an index
 /// access. Neither the row nor its key is decoded.
 pub fn prefix_exists<I: ScanIndex>(
@@ -869,27 +1076,39 @@ pub fn key_exists(txn: &(impl Read + ?Sized), table: &Table, id: u64) -> Result<
     Ok(txn.get(table.db, &u64_bytes(id))?.is_some())
 }
 
-/// Every entry of an index as (key bytes): for invariant checks in tests.
-pub fn index_entries(txn: &(impl Read + ?Sized), index: &Index) -> Result<Vec<Vec<u8>>, RtError> {
+/// An entry of `i/`: key bytes, entry value (empty without `include`).
+pub type IndexEntry = (Vec<u8>, Vec<u8>);
+
+/// An entry of `iu/`: key bytes, row key, entry value (empty without
+/// `include`).
+pub type UniqueEntry = (Vec<u8>, u64, Vec<u8>);
+
+/// Every entry of an index as (key bytes, value bytes): for invariant
+/// checks in tests. The value is the entry value of `include`, empty
+/// without.
+pub fn index_entries(
+    txn: &(impl Read + ?Sized),
+    index: &Index,
+) -> Result<Vec<IndexEntry>, RtError> {
     let mut out = Vec::new();
     for entry in txn.iter(index.db, b"")? {
-        out.push(entry?.0.to_vec());
+        let (key, value) = entry?;
+        out.push((key.to_vec(), value.to_vec()));
     }
     Ok(out)
 }
 
-/// Every entry of a unique index as (key bytes, row key).
+/// Every entry of a unique index as (key bytes, row key, entry value of
+/// `include`, empty without).
 pub fn unique_entries(
     txn: &(impl Read + ?Sized),
     index: &UniqueIndex,
-) -> Result<Vec<(Vec<u8>, u64)>, RtError> {
+) -> Result<Vec<UniqueEntry>, RtError> {
     let mut out = Vec::new();
     for entry in txn.iter(index.db, b"")? {
         let (key, value) = entry?;
-        let id = u64::from_be_bytes(value.try_into().map_err(|_| {
-            RtError::Corrupt("Wert eines eindeutigen Index hat nicht 8 Bytes".into())
-        })?);
-        out.push((key.to_vec(), id));
+        let id = UniqueIndex::row_key(key, value, 0)?;
+        out.push((key.to_vec(), id, UniqueIndex::include(value).to_vec()));
     }
     Ok(out)
 }

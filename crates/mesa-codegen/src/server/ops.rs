@@ -4,15 +4,15 @@
 use std::collections::HashMap;
 
 use mesa_ir::lir::{self, Expr, Param, RetKind, Type};
-use mesa_ir::pir::{self, Check, Plan, QueryPlan, Source, Step, Take, TxnPlan};
+use mesa_ir::pir::{self, Check, EntryAt, KeyEnc, Plan, QueryPlan, Source, Step, Take, TxnPlan};
 use mesa_proto::ids;
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
 
 use super::expr::{Bound, CurrentRow, Scope, key_var, row_var};
 use super::{
-    doc, enc, field_init, fields_fn, hex_u32, index_field, key_fn, method_consts, row_type,
-    rust_type, same_bytes,
+    doc, enc, field_init, fields_fn, hex_u32, include_fn, index_field, key_fn, method_consts,
+    read_include_fn, row_type, rust_type, same_bytes, value_of,
 };
 use crate::CodegenError;
 use crate::names::{camel, ident, shout, snake};
@@ -127,6 +127,10 @@ pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream
                     #(#run_arms,)*
                 }
             }
+
+            fn migrate_values(dbs: &Dbs, w: &mut Write<'_>) -> Result<(), RtError> {
+                migrate_values(dbs, w)
+            }
         }
 
         /// Starts the server with the system clock.
@@ -210,6 +214,9 @@ fn query(
         .record(&q.record)
         .ok_or_else(|| CodegenError(format!("unbekannter Record `{}`", q.record)))?;
     let rec = camel(&record.name);
+    if let Source::IndexOnlyScan { .. } = &q.source {
+        return index_only(schema, q, args, &rec);
+    }
     let fetched = fetching(&q.source);
     let (table_name, access) = match &fetched {
         Source::Fetch { table, .. }
@@ -660,9 +667,7 @@ fn txn(schema: &lir::Schema, t: &TxnPlan, args: &Ident) -> Result<TokenStream, C
                 set,
                 checks,
                 reindex,
-                // Index values come with format version 2 (ADR 0020); until
-                // the runtime writes them, an entry has no value to rewrite.
-                rewrite: _,
+                rewrite,
             } => {
                 let def = table_of(table)?;
                 let row = row_type(table);
@@ -682,20 +687,47 @@ fn txn(schema: &lir::Schema, t: &TxnPlan, args: &Ident) -> Result<TokenStream, C
                     })?;
                     let f = index_field(table, ixn);
                     let k = key_fn(table, ixn);
-                    let mv = if ix.unique {
-                        quote! {
-                            w.unique_remove(&db.#f, &old_key)?;
-                            w.unique_put(&db.#f, &new_key, id)?;
-                        }
+                    let v = value_of(table, ix, quote!(&row));
+                    let (mv, put) = if ix.unique {
+                        (
+                            quote! {
+                                w.unique_remove(&db.#f, &old_key)?;
+                                w.unique_put(&db.#f, &new_key, id, #v)?;
+                            },
+                            quote!(w.unique_put(&db.#f, &new_key, id, #v)?;),
+                        )
                     } else {
-                        quote! {
-                            w.index_remove(&db.#f, &old_key, id)?;
-                            w.index_put(&db.#f, &new_key, id)?;
-                        }
+                        (
+                            quote! {
+                                w.index_remove(&db.#f, &old_key, id)?;
+                                w.index_put(&db.#f, &new_key, id, #v)?;
+                            },
+                            quote!(w.index_put(&db.#f, &new_key, id, #v)?;),
+                        )
+                    };
+                    // An entry that stays where it is still carries the
+                    // new values of `include` (ADR 0020).
+                    let stay = if ix.include.is_empty() {
+                        quote!()
+                    } else {
+                        quote!(else { #put })
                     };
                     moves.push(quote! {
                         let (old_key, new_key) = (#k(id, &old), #k(id, &row));
-                        if old_key != new_key { #mv }
+                        if old_key != new_key { #mv } #stay
+                    });
+                }
+                for ixn in rewrite {
+                    let ix = def.index(ixn).ok_or_else(|| {
+                        CodegenError(format!("unbekannter Index `{table}.{ixn}`"))
+                    })?;
+                    let f = index_field(table, ixn);
+                    let k = key_fn(table, ixn);
+                    let v = value_of(table, ix, quote!(&row));
+                    moves.push(if ix.unique {
+                        quote!(w.unique_put(&db.#f, &#k(id, &row), id, #v)?;)
+                    } else {
+                        quote!(w.index_put(&db.#f, &#k(id, &row), id, #v)?;)
                     });
                 }
                 let missing = Literal::string(&format!("`update` auf fehlende Zeile in `{table}`"));
@@ -854,24 +886,321 @@ fn write_checks(
         .collect()
 }
 
-/// The source as the generator writes it out. Until the runtime stores the
-/// values of `include` (ADR 0020, format version 2), an `IndexOnlyScan` is
-/// generated as the `PrefixScan` with `FetchRow` it replaces: the same
-/// rows in the same order, read from the table.
+/// The source of a query that reads the table. `IndexOnlyScan` has its
+/// own generator ([`index_only`]); it never reaches the callers of this.
 fn fetching(source: &Source) -> Source {
-    match source {
-        Source::IndexOnlyScan {
-            table,
-            index,
-            unique,
-            key,
-            ..
-        } => Source::PrefixScan {
-            table: table.clone(),
-            index: index.clone(),
-            unique: *unique,
-            key: key.clone(),
-        },
-        other => other.clone(),
+    source.clone()
+}
+
+/// How a column of an `IndexOnly` record is read from the entry.
+enum Col<'a> {
+    RowKey,
+    /// A part of the index key, read into the variable `k<n>`.
+    Key(usize, &'a KeyEnc),
+    /// The `include` field `n`.
+    Include(usize),
+}
+
+/// The typed function and the byte copy of a query that reads the index
+/// only (`IndexOnly`, ADR 0020): every record field comes from the row key,
+/// a part of the index key or the `include` value of the entry.
+fn index_only(
+    schema: &lir::Schema,
+    q: &QueryPlan,
+    args: &Ident,
+    rec: &Ident,
+) -> Result<(TokenStream, Option<TokenStream>), CodegenError> {
+    let Source::IndexOnlyScan {
+        table,
+        index,
+        key,
+        columns,
+        ..
+    } = &q.source
+    else {
+        unreachable!("called for IndexOnlyScan only");
+    };
+    let Take::Limit(limit) = q.take else {
+        return Err(CodegenError(format!(
+            "`{}`: `IndexOnly` liefert immer `Seq`",
+            q.name
+        )));
+    };
+    let t = schema
+        .table(table)
+        .ok_or_else(|| CodegenError(format!("unbekannte Tabelle `{table}`")))?;
+    let ix = t
+        .index(index)
+        .ok_or_else(|| CodegenError(format!("unbekannter Index `{table}.{index}`")))?;
+    let plain = Scope {
+        schema,
+        params: &q.params,
+        row: None,
+        vars: HashMap::new(),
+        reader: quote!(txn),
+        may_fail: true,
+    };
+    let prefix = plain.key(key)?;
+    let limit = Literal::usize_unsuffixed(limit as usize);
+    let ixf = index_field(table, index);
+    let check = include_fn(table, index);
+    let read = read_include_fn(table, index);
+    let bad = Literal::string(&format!("ein Eintrag von `{table}.{index}` ist ungültig"));
+
+    // Each record field: its column and whether it is wrapped in `Some`.
+    let mut fields = Vec::new();
+    for fe in &q.fields {
+        let (col, some) = match &fe.value {
+            Expr::Col(c) => (c, false),
+            Expr::Some(inner) => match inner.as_ref() {
+                Expr::Col(c) => (c, true),
+                _ => {
+                    return Err(CodegenError(format!(
+                        "`{}`: Ausdruck in `IndexOnly`",
+                        q.name
+                    )));
+                }
+            },
+            _ => {
+                return Err(CodegenError(format!(
+                    "`{}`: Ausdruck in `IndexOnly`",
+                    q.name
+                )));
+            }
+        };
+        let entry = columns
+            .iter()
+            .find(|c| c.field == *col)
+            .ok_or_else(|| CodegenError(format!("`{}`: Spalte `{col}` fehlt", q.name)))?;
+        let col = match &entry.at {
+            EntryAt::RowKey => Col::RowKey,
+            EntryAt::Key { n, enc } => Col::Key(*n, enc),
+            EntryAt::Include { n } => Col::Include(*n),
+        };
+        fields.push((snake(&fe.field), col, some));
     }
+
+    // The parts of the index key up to the last one used, in order.
+    let last_key = fields
+        .iter()
+        .filter_map(|(_, c, _)| match c {
+            Col::Key(n, _) => Some(*n),
+            _ => None,
+        })
+        .max();
+    let mut key_reads = Vec::new();
+    if let Some(last) = last_key {
+        for n in 0..=last {
+            let name = ix
+                .fields
+                .get(n)
+                .ok_or_else(|| CodegenError(format!("`{table}.{index}` hat kein Feld {n}")))?;
+            let field = t
+                .fields
+                .iter()
+                .find(|f| f.name == *name)
+                .ok_or_else(|| CodegenError(format!("unbekanntes Feld `{table}.{name}`")))?;
+            let used = fields
+                .iter()
+                .any(|(_, c, _)| matches!(c, Col::Key(m, _) if *m == n));
+            let var = ident(&format!("k{n}"));
+            let read = match &field.ty {
+                Type::Bool => quote!(k.bool()?),
+                Type::I64 | Type::Timestamp => quote!(k.i64()?),
+                Type::U64 | Type::Id(_) => quote!(k.u64()?),
+                Type::Enum(e) => {
+                    let count = schema
+                        .enums
+                        .iter()
+                        .find(|x| x.name == *e)
+                        .map(|x| x.variants.len())
+                        .ok_or_else(|| CodegenError(format!("unbekanntes Enum `{e}`")))?;
+                    let count = Literal::usize_unsuffixed(count);
+                    quote!(k.enum_variant(#count)?)
+                }
+                Type::Str(_) => quote!(k.skip_str()?),
+                Type::Opt(_) => {
+                    return Err(CodegenError(format!(
+                        "optionales Feld `{table}.{name}` im Index"
+                    )));
+                }
+            };
+            key_reads.push(if used {
+                quote!(let #var = #read;)
+            } else {
+                quote!(#read;)
+            });
+        }
+    }
+    let k = if key_reads.is_empty() {
+        quote!()
+    } else {
+        quote!(let mut k = mesa_runtime::KeyReader::new(key);)
+    };
+    let uses_key = !key_reads.is_empty();
+    let uses_id = fields.iter().any(|(_, c, _)| matches!(c, Col::RowKey));
+    let uses_inc = fields.iter().any(|(_, c, _)| matches!(c, Col::Include(_)));
+
+    // The typed function.
+    let inits = fields.iter().map(|(f, c, some)| {
+        let v = match c {
+            Col::RowKey => quote!(id),
+            Col::Key(n, enc) => {
+                let var = ident(&format!("k{n}"));
+                match enc {
+                    KeyEnc::Enum(e) => {
+                        let def = schema.enums.iter().find(|x| x.name == *e);
+                        let name = camel(e);
+                        let arms = def.into_iter().flat_map(|d| d.variants.iter()).enumerate().map(
+                            |(i, v)| {
+                                let i = Literal::u8_unsuffixed(i as u8);
+                                let v = camel(v);
+                                quote!(#i => #name::#v)
+                            },
+                        );
+                        quote!(match #var { #(#arms,)* _ => return Err(RtError::Corrupt(String::from(#bad))) })
+                    }
+                    _ => quote!(#var),
+                }
+            }
+            Col::Include(n) => {
+                let n = proc_macro2::Literal::usize_unsuffixed(*n);
+                quote!(inc.#n)
+            }
+        };
+        let v = if *some { quote!(Some(#v)) } else { v };
+        field_init(f, v)
+    });
+    let typed_inc = if uses_inc {
+        quote!(let inc = #read(inc).ok_or_else(|| RtError::Corrupt(String::from(#bad)))?;)
+    } else {
+        quote!()
+    };
+    let (tid, tkey, tinc) = (
+        used(uses_id, "id"),
+        used(uses_key, "key"),
+        used(uses_inc, "inc"),
+    );
+    let name = snake(&q.name);
+    let doc = op_doc(q, &q.origin, &q.name);
+    let typed_body = quote! {
+        mesa_runtime::prefix_scan_entries(
+            txn,
+            &db.#ixf,
+            &#prefix,
+            #limit,
+            |#tid, #tkey, #tinc| {
+                #k
+                #(#key_reads)*
+                #typed_inc
+                Ok(#rec { #(#inits),* })
+            },
+        )
+    };
+    let a = used(uses(&typed_body, "a"), "a");
+    let typed = quote! {
+        #doc
+        pub fn #name(txn: &RoTxn, db: &Dbs, #a: &#args) -> Result<Rows<#rec>, RtError> {
+            #typed_body
+        }
+    };
+
+    // The byte copy: neighbouring `include` fields in one piece.
+    let mut parts = Vec::new();
+    let mut run: Option<(usize, usize)> = None;
+    let flush = |run: &mut Option<(usize, usize)>, parts: &mut Vec<TokenStream>| {
+        if let Some((from, to)) = run.take() {
+            let (from, to) = (
+                Literal::usize_unsuffixed(from),
+                Literal::usize_unsuffixed(to),
+            );
+            parts.push(quote!(out.extend_from_slice(&inc[at[#from]..at[#to]]);));
+        }
+    };
+    for (_, c, some) in &fields {
+        if let (Col::Include(n), false) = (c, some) {
+            match &mut run {
+                Some((_, to)) if *to == *n => *to = n + 1,
+                _ => {
+                    flush(&mut run, &mut parts);
+                    run = Some((*n, n + 1));
+                }
+            }
+            continue;
+        }
+        flush(&mut run, &mut parts);
+        if *some {
+            parts.push(quote!(out.push(1);));
+        }
+        parts.push(match c {
+            Col::RowKey => quote!(wire::put_u64(out, id);),
+            Col::Key(n, enc) => {
+                let var = ident(&format!("k{n}"));
+                match enc {
+                    KeyEnc::Bool => quote!(wire::put_bool(out, #var);),
+                    KeyEnc::I64 | KeyEnc::Timestamp => quote!(wire::put_i64(out, #var);),
+                    KeyEnc::U64 | KeyEnc::Id(_) => quote!(wire::put_u64(out, #var);),
+                    KeyEnc::Enum(_) => quote!(wire::put_u32(out, u32::from(#var));),
+                    KeyEnc::Str => {
+                        return Err(CodegenError(format!(
+                            "`{}`: `str` aus dem Indexschlüssel",
+                            q.name
+                        )));
+                    }
+                }
+            }
+            Col::Include(n) => {
+                let (from, to) = (
+                    Literal::usize_unsuffixed(*n),
+                    Literal::usize_unsuffixed(n + 1),
+                );
+                quote!(out.extend_from_slice(&inc[at[#from]..at[#to]]);)
+            }
+        });
+    }
+    flush(&mut run, &mut parts);
+    let into_check = if uses_inc {
+        quote!(let at = #check(inc).ok_or_else(|| RtError::Corrupt(String::from(#bad)))?;)
+    } else {
+        quote!()
+    };
+    let into_name = ident(&format!("{}_into", snake(&q.name)));
+    let into_doc = super::doc(&format!(
+        "`{}` as bytes: the record fields are copied from the index entries\n\
+         (ADR 0020). The result is the same as [`{}`], encoded.",
+        q.name,
+        snake(&q.name)
+    ));
+    let into_body = quote! {
+        let truncated = mesa_runtime::prefix_scan_entries_into(
+            txn,
+            &db.#ixf,
+            &#prefix,
+            #limit,
+            out,
+            |#tid, #tkey, #tinc, out| {
+                #k
+                #(#key_reads)*
+                #into_check
+                if let Some(out) = out {
+                    #(#parts)*
+                }
+                Ok(())
+            },
+        )?;
+        Ok(service::truncated_flag(truncated))
+    };
+    let a = used(uses(&into_body, "a"), "a");
+    let into = quote! {
+        #into_doc
+        pub fn #into_name(
+            txn: &RoTxn,
+            db: &Dbs,
+            #a: &#args,
+            out: &mut Vec<u8>,
+        ) -> Result<u16, RtError> {
+            #into_body
+        }
+    };
+    Ok((typed, Some(into)))
 }

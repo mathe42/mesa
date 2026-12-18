@@ -40,7 +40,9 @@ pub fn generate(
     let types = types(schema)?;
     let dbs = dbs(schema);
     let keys = index_keys(schema)?;
+    let values = index_values(schema)?;
     let writes = table_writes(schema);
+    let migrate = migrate_values(schema);
     let ops = ops::generate(module, plans)?;
 
     let lib = quote! {
@@ -62,7 +64,9 @@ pub fn generate(
         #types
         #dbs
         #keys
+        #values
         #writes
+        #migrate
         #ops
     };
     let lib_rs = crate::print(&header, lib);
@@ -215,6 +219,200 @@ pub(crate) fn key_fn(table: &str, index: &str) -> proc_macro2::Ident {
     ident(&format!("{table}_{index}_key"))
 }
 
+/// The function that encodes the entry value of an index with `include`.
+pub(crate) fn value_fn(table: &str, index: &str) -> proc_macro2::Ident {
+    ident(&format!("{table}_{index}_value"))
+}
+
+/// The function that checks an entry value and returns the bounds of its
+/// fields.
+pub(crate) fn include_fn(table: &str, index: &str) -> proc_macro2::Ident {
+    ident(&format!("{table}_{index}_include"))
+}
+
+/// The function that reads the `include` fields of an entry value.
+pub(crate) fn read_include_fn(table: &str, index: &str) -> proc_macro2::Ident {
+    ident(&format!("{table}_{index}_read"))
+}
+
+/// The entry value of `row` for an index, as an expression of type
+/// `&[u8]`: empty without `include` (`spec/storage.md`, section 4.1).
+pub(crate) fn value_of(table: &str, index: &lir::Index, row: TokenStream) -> TokenStream {
+    if index.include.is_empty() {
+        quote!(&[])
+    } else {
+        let f = value_fn(table, &index.name);
+        quote!(&#f(#row))
+    }
+}
+
+/// Per index with `include`: the entry value of a row, its check and its
+/// reader (ADR 0020).
+fn index_values(schema: &Schema) -> Result<TokenStream, CodegenError> {
+    let mut out = Vec::new();
+    for t in &schema.tables {
+        let row = row_type(&t.name);
+        // Without `include` the value is empty; the function is there for
+        // checks in tests, the writes pass `&[]` directly.
+        for i in t.indexes.iter().filter(|i| i.include.is_empty()) {
+            let value = value_fn(&t.name, &i.name);
+            let d = doc(&format!(
+                "The entry value of `{}.{}`: empty, it has no `include`.",
+                t.name, i.name
+            ));
+            out.push(quote! {
+                #d
+                pub fn #value(_row: &#row) -> Vec<u8> {
+                    Vec::new()
+                }
+            });
+        }
+        for i in t.indexes.iter().filter(|i| !i.include.is_empty()) {
+            let mut fields = Vec::new();
+            for f in &i.include {
+                let field =
+                    t.fields.iter().find(|x| x.name == *f).ok_or_else(|| {
+                        CodegenError(format!("unbekanntes Feld `{}.{f}`", t.name))
+                    })?;
+                fields.push((snake(f), enc(schema, &field.ty)?, rust_type(&field.ty)));
+            }
+            let value = value_fn(&t.name, &i.name);
+            let check = include_fn(&t.name, &i.name);
+            let read = read_include_fn(&t.name, &i.name);
+            let writes = fields
+                .iter()
+                .map(|(n, e, _)| wire::write(e, quote!(&row.#n)));
+            let n = fields.len();
+            let bounds = Literal::usize_unsuffixed(n + 1);
+            let marks = fields.iter().enumerate().map(|(k, (_, e, _))| {
+                let k = Literal::usize_unsuffixed(k);
+                let skip = wire::skip(e);
+                quote! {
+                    at[#k] = r.pos();
+                    #skip
+                }
+            });
+            let last = Literal::usize_unsuffixed(n);
+            let types = fields.iter().map(|(_, _, ty)| ty);
+            let reads = fields.iter().map(|(_, e, _)| wire::read(e));
+            let name = format!("{}.{}", t.name, i.name);
+            let doc_value = doc(&format!(
+                "The entry value of `{name}`: format byte `01`, then `include({})`\n\
+                 (`spec/storage.md`, section 4.1).",
+                i.include.join(", ")
+            ));
+            let doc_check = doc(&format!(
+                "Checks an entry value of `{name}` and returns where its fields start\n\
+                 in the bytes, and where the last one ends."
+            ));
+            let doc_read = doc(&format!(
+                "The `include` fields of an entry value of `{name}`."
+            ));
+            out.push(quote! {
+                #doc_value
+                pub fn #value(row: &#row) -> Vec<u8> {
+                    let mut out = Vec::with_capacity(32);
+                    let out = &mut out;
+                    out.push(1);
+                    #(#writes)*
+                    std::mem::take(out)
+                }
+
+                #doc_check
+                pub fn #check(bytes: &[u8]) -> Option<[usize; #bounds]> {
+                    let mut at = [0usize; #bounds];
+                    mesa_runtime::wire_row(bytes, |r| {
+                        #(#marks)*
+                        at[#last] = r.pos();
+                        Some(())
+                    })?;
+                    // Behind the format byte.
+                    Some(at.map(|p| p + 1))
+                }
+
+                #doc_read
+                pub fn #read(bytes: &[u8]) -> Option<(#(#types,)*)> {
+                    mesa_runtime::wire_row(bytes, |r| Some((#(#reads,)*)))
+                }
+            });
+        }
+    }
+    Ok(quote!(#(#out)*))
+}
+
+/// The migration from format version 1: writes the entry value of every
+/// index with `include` (`spec/storage.md`, section 8).
+fn migrate_values(schema: &Schema) -> TokenStream {
+    let mut steps = Vec::new();
+    for t in &schema.tables {
+        let covering: Vec<&lir::Index> =
+            t.indexes.iter().filter(|i| !i.include.is_empty()).collect();
+        if covering.is_empty() {
+            continue;
+        }
+        let row = row_type(&t.name);
+        let table = snake(&t.name);
+        let mut per_row = Vec::new();
+        let mut counts = Vec::new();
+        for i in covering {
+            let f = index_field(&t.name, &i.name);
+            let k = key_fn(&t.name, &i.name);
+            let v = value_of(&t.name, i, quote!(row));
+            let missing = Literal::string(&format!(
+                "eine Zeile von `{}` hat keinen Eintrag in `{}`",
+                t.name, i.name
+            ));
+            let extra =
+                Literal::string(&format!("`{}.{}` hat Einträge ohne Zeile", t.name, i.name));
+            per_row.push(if i.unique {
+                quote! {
+                    let key = #k(*id, row);
+                    if w.unique_get(&db.#f, &key)? != Some(*id) {
+                        return Err(RtError::Corrupt(String::from(#missing)));
+                    }
+                    w.unique_put(&db.#f, &key, *id, #v)?;
+                }
+            } else {
+                quote! {
+                    let key = #k(*id, row);
+                    if !w.index_has(&db.#f, &key, *id)? {
+                        return Err(RtError::Corrupt(String::from(#missing)));
+                    }
+                    w.index_put(&db.#f, &key, *id, #v)?;
+                }
+            });
+            counts.push(quote! {
+                if w.index_len(&db.#f)? != rows.len() {
+                    return Err(RtError::Corrupt(String::from(#extra)));
+                }
+            });
+        }
+        steps.push(quote! {
+            {
+                let rows = mesa_runtime::table_rows::<#row>(w.reader(), &db.#table)?;
+                for (id, row) in &rows {
+                    #(#per_row)*
+                }
+                #(#counts)*
+            }
+        });
+    }
+    let (db, w) = if steps.is_empty() {
+        (ident("_db"), ident("_w"))
+    } else {
+        (ident("db"), ident("w"))
+    };
+    quote! {
+        /// The migration from format version 1 (`spec/storage.md`, section
+        /// 8): checks that every row has its entry in each index with
+        /// `include` and none is left over, and writes the entry values.
+        pub fn migrate_values(#db: &Dbs, #w: &mut Write<'_>) -> Result<(), RtError> {
+            #(#steps)*
+            Ok(())
+        }
+    }
+}
+
 fn doc(text: &str) -> TokenStream {
     let lines = text.lines().map(|l| Literal::string(&format!(" {l}")));
     quote!(#(#[doc = #lines])*)
@@ -223,6 +421,15 @@ fn doc(text: &str) -> TokenStream {
 fn spec(schema: &Schema) -> TokenStream {
     let digest = mesa_ir::digest::schema_digest(schema);
     let digest = digest.iter().map(|b| Literal::u8_unsuffixed(*b));
+    // Format version 1 knew no `include`: the same schema without it.
+    let mut without = schema.clone();
+    for t in &mut without.tables {
+        for i in &mut t.indexes {
+            i.include.clear();
+        }
+    }
+    let format1 = mesa_ir::digest::schema_digest(&without);
+    let format1 = format1.iter().map(|b| Literal::u8_unsuffixed(*b));
     let tables = schema.tables.iter().map(|t| {
         let name = Literal::string(&t.name);
         let indexes = t.indexes.iter().map(|i| {
@@ -237,9 +444,14 @@ fn spec(schema: &Schema) -> TokenStream {
         /// with another digest is refused at start.
         pub const SCHEMA_DIGEST: [u8; 32] = [#(#digest),*];
 
+        /// The digest of the schema without `include`: what a store of
+        /// format version 1 holds (`spec/storage.md`, section 8).
+        pub const SCHEMA_DIGEST_FORMAT1: [u8; 32] = [#(#format1),*];
+
         /// The databases of the store.
         pub const SPEC: StoreSpec = StoreSpec {
             schema_digest: SCHEMA_DIGEST,
+            format1_digest: SCHEMA_DIGEST_FORMAT1,
             tables: &[#(#tables),*],
         };
     }
@@ -459,10 +671,11 @@ fn table_writes(schema: &Schema) -> TokenStream {
         let puts = t.indexes.iter().map(|i| {
             let f = index_field(&t.name, &i.name);
             let k = key_fn(&t.name, &i.name);
+            let v = value_of(&t.name, i, quote!(row));
             if i.unique {
-                quote!(w.unique_put(&db.#f, &#k(id, row), id)?;)
+                quote!(w.unique_put(&db.#f, &#k(id, row), id, #v)?;)
             } else {
-                quote!(w.index_put(&db.#f, &#k(id, row), id)?;)
+                quote!(w.index_put(&db.#f, &#k(id, row), id, #v)?;)
             }
         });
         let removes = t.indexes.iter().map(|i| {

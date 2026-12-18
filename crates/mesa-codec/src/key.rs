@@ -223,6 +223,20 @@ impl<'a> KeyReader<'a> {
         String::from_utf8(out).map_err(|_| KeyError::InvalidUtf8)
     }
 
+    /// Steps over a string, checking only its escapes: for reading a later
+    /// part of an index key (ADR 0020). Its bytes are not returned.
+    pub fn skip_str(&mut self) -> Result<(), KeyError> {
+        loop {
+            if self.take::<1>()? == [0x00] {
+                match self.take::<1>()? {
+                    [0x00] => return Ok(()),
+                    [0xFF] => {}
+                    [b] => return Err(KeyError::InvalidStrEscape(b)),
+                }
+            }
+        }
+    }
+
     /// The bytes not read yet.
     pub fn rest(&self) -> &'a [u8] {
         self.rest
