@@ -933,32 +933,46 @@ impl Service for Server {
         txn: &RoTxn,
         method: u32,
         payload: &[u8],
-    ) -> Result<mesa_runtime::Response, RtError> {
+        out: &mut Vec<u8>,
+    ) -> Result<(), RtError> {
         match method {
             method::ALL_LISTS => {
-                service::query_seq(payload, |a: AllListsArgs| all_lists(txn, dbs, &a))
+                service::query_seq(
+                    payload,
+                    out,
+                    |a: AllListsArgs| all_lists(txn, dbs, &a),
+                )
             }
 
             method::OPEN_TODOS => {
-                service::query_seq(payload, |a: OpenTodosArgs| open_todos(txn, dbs, &a))
+                service::query_seq(
+                    payload,
+                    out,
+                    |a: OpenTodosArgs| open_todos(txn, dbs, &a),
+                )
             }
 
             method::DONE_TODOS => {
-                service::query_seq(payload, |a: DoneTodosArgs| done_todos(txn, dbs, &a))
+                service::query_seq(
+                    payload,
+                    out,
+                    |a: DoneTodosArgs| done_todos(txn, dbs, &a),
+                )
             }
 
             method::URGENT_TODOS => {
                 service::query_seq(
                     payload,
+                    out,
                     |a: UrgentTodosArgs| urgent_todos(txn, dbs, &a),
                 )
             }
 
             method::GET_TODO => {
-                service::query_one(payload, |a: GetTodoArgs| get_todo(txn, dbs, &a))
+                service::query_one(payload, out, |a: GetTodoArgs| get_todo(txn, dbs, &a))
             }
 
-            _ => Ok(service::unknown_method(method)),
+            _ => service::respond(out, &service::unknown_method(method)),
         }
     }
 

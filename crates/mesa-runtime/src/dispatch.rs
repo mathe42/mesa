@@ -41,7 +41,7 @@ pub enum After {
 
 /// The result of checking a request header.
 pub enum Checked {
-    /// Read `len` payload bytes and call [`Dispatcher::call`].
+    /// Read `len` payload bytes and call [`Dispatcher::call_into`].
     Call(RequestHeader),
     /// Answer this, then close the connection.
     Refuse(Response),
@@ -110,34 +110,39 @@ impl<S: Service> Dispatcher<S> {
         }
     }
 
-    /// Runs one call whose header passed [`Dispatcher::check_header`].
-    pub fn call(&self, header: &RequestHeader, payload: &[u8]) -> Response {
+    /// Runs one call whose header passed [`Dispatcher::check_header`] and
+    /// appends the whole response frame to `out`.
+    pub fn call_into(&self, header: &RequestHeader, payload: &[u8], out: &mut Vec<u8>) {
         let Some(kind) = S::method(header.method) else {
-            return unknown_method(header.method);
+            return unknown_method(header.method).write_frame(out);
         };
         match (kind, header.request_id.is_none()) {
             (MethodKind::Query, false) => {
                 return Response::error(
                     ErrorCode::BadHeader,
                     "eine Abfrage trägt keine Vorgangs-ID",
-                );
+                )
+                .write_frame(out);
             }
             (MethodKind::Txn, true) => {
                 return Response::error(
                     ErrorCode::BadHeader,
                     "eine Transaktion braucht eine Vorgangs-ID",
-                );
+                )
+                .write_frame(out);
             }
             _ => {}
         }
+        let start = out.len();
         let result = match kind {
-            MethodKind::Query => self.query(header.method, payload),
-            MethodKind::Txn => self.txn(header, payload),
+            MethodKind::Query => self.query(header.method, payload, out),
+            MethodKind::Txn => self.txn(header, payload).map(|r| r.write_frame(out)),
         };
-        result.unwrap_or_else(|e| {
+        if let Err(e) = result {
             eprintln!("mesa: interner Fehler: {e}");
-            Response::error(ErrorCode::Internal, e.to_string())
-        })
+            out.truncate(start);
+            Response::error(ErrorCode::Internal, e.to_string()).write_frame(out);
+        }
     }
 
     /// A whole request frame in, a whole response frame out: the
@@ -156,14 +161,16 @@ impl<S: Service> Dispatcher<S> {
                 if payload.len() != h.len as usize {
                     return (Vec::new(), After::Close);
                 }
-                (self.call(&h, payload).to_frame(), After::Continue)
+                let mut out = Vec::new();
+                self.call_into(&h, payload, &mut out);
+                (out, After::Continue)
             }
         }
     }
 
-    fn query(&self, method: u32, payload: &[u8]) -> Result<Response, RtError> {
+    fn query(&self, method: u32, payload: &[u8], out: &mut Vec<u8>) -> Result<(), RtError> {
         let txn = self.env.read_txn()?;
-        S::run_query(&self.dbs, &txn, method, payload)
+        S::run_query(&self.dbs, &txn, method, payload, out)
     }
 
     fn txn(&self, header: &RequestHeader, payload: &[u8]) -> Result<Response, RtError> {

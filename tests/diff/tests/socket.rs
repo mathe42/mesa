@@ -72,7 +72,9 @@ impl Drop for ServerProcess {
     }
 }
 
-fn fixed_clock_server(dir: &Path) -> (ServerProcess, PathBuf) {
+/// The server with a fixed clock; `spin` turns its spin before blocking on
+/// (the default budget) or off (ADR 0017).
+fn fixed_clock_server(dir: &Path, spin: bool) -> (ServerProcess, PathBuf) {
     let data = dir.join("data");
     // The store with the fixed permutation keys, created beforehand.
     drop(create_store(&data, ManualClock::new(TIME)));
@@ -84,6 +86,9 @@ fn fixed_clock_server(dir: &Path) -> (ServerProcess, PathBuf) {
         .arg(&data)
         .arg("--time")
         .arg(TIME.to_string());
+    if !spin {
+        cmd.arg("--spin-us").arg("0");
+    }
     (ServerProcess::start(cmd, &socket), socket)
 }
 
@@ -95,9 +100,12 @@ proptest! {
     })]
 
     #[test]
-    fn over_the_socket_matches_the_reference(steps in prop::collection::vec(step(false), 1..60)) {
+    fn over_the_socket_matches_the_reference(
+        steps in prop::collection::vec(step(false), 1..60),
+        server_spins: bool,
+    ) {
         let dir = tempfile::tempdir().unwrap();
-        let (_server, socket) = fixed_clock_server(dir.path());
+        let (_server, socket) = fixed_clock_server(dir.path(), server_spins);
         let mut run = Run::new(TodoClient::connect(&socket), ManualClock::new(TIME));
         for s in &steps {
             run.step(s);

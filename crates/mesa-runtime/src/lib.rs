@@ -48,8 +48,10 @@ pub use transport::{
 pub use mesa_clock::{Clock, SystemClock};
 /// Key building for generated code (`spec/keys.md`).
 pub use mesa_codec::key::KeyBuf;
-/// A response as the generated `Service` returns it.
+/// A response as the generated `Service` answers it.
 pub use mesa_proto::frame::Response;
+/// The default spin before a connection blocks (ADR 0017).
+pub use mesa_proto::stream::DEFAULT_SPIN;
 
 /// The read transaction handed to read building blocks.
 pub use heed::RoTxn;

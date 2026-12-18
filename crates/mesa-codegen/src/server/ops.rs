@@ -38,7 +38,7 @@ pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream
                     Take::Limit(_) => quote!(query_seq),
                 };
                 query_arms.push(quote! {
-                    method::#m => service::#helper(payload, |a: #args| #f(txn, dbs, &a))
+                    method::#m => service::#helper(payload, out, |a: #args| #f(txn, dbs, &a))
                 });
             }
             Plan::Txn(t) => {
@@ -91,10 +91,11 @@ pub fn generate(module: &lir::Module, plans: &pir::Module) -> Result<TokenStream
                 txn: &RoTxn,
                 method: u32,
                 payload: &[u8],
-            ) -> Result<mesa_runtime::Response, RtError> {
+                out: &mut Vec<u8>,
+            ) -> Result<(), RtError> {
                 match method {
                     #(#query_arms,)*
-                    _ => Ok(service::unknown_method(method)),
+                    _ => service::respond(out, &service::unknown_method(method)),
                 }
             }
 

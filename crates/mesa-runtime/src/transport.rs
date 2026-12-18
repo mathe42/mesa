@@ -14,6 +14,10 @@ pub struct Peer {
 
 /// A byte-stream connection of a transport.
 pub trait Connection: Read + Write + Send + 'static {
+    /// Switches between blocking and non-blocking reads and writes, for
+    /// the spin before blocking (ADR 0017).
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+
     /// Ends the connection after a refusal (`BadHeader`, `LimitExceeded`):
     /// the answer is already written. Closing a socket with unread input
     /// makes the system reset the connection, and the peer may then lose
@@ -121,7 +125,13 @@ const DRAIN_TIME: std::time::Duration = std::time::Duration::from_secs(1);
 const DRAIN_BYTES: usize = 16 << 20;
 
 impl Connection for UnixStream {
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        UnixStream::set_nonblocking(self, nonblocking)
+    }
+
     fn finish(&mut self) -> io::Result<()> {
+        // The drain below waits with a timeout: blocking again.
+        UnixStream::set_nonblocking(self, false)?;
         self.shutdown(std::net::Shutdown::Write)?;
         self.set_read_timeout(Some(DRAIN_TIME))?;
         let mut buf = [0u8; 8192];

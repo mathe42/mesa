@@ -1,11 +1,19 @@
 //! The server: one thread accepts connections, each connection has its
 //! own thread, transactions go to the writer thread (concept, section 6).
+//!
+//! A connection reads into a buffer of its own: header and payload of a
+//! frame usually arrive with one system call, and several frames in one
+//! read (pipelining) are answered one after the other. Each response is
+//! encoded into a reused buffer and written with one call. Before a read
+//! or write blocks, the connection spins for a short budget (ADR 0017).
 
-use std::io::{self, Read};
+use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use mesa_clock::Clock;
 use mesa_proto::frame::REQUEST_HEADER_LEN;
+use mesa_proto::stream::Waiting;
 
 use crate::dispatch::{Checked, Dispatcher};
 use crate::service::Service;
@@ -22,54 +30,130 @@ pub struct ServerConfig {
     /// The largest request payload; in the MVP always
     /// [`crate::DEFAULT_MAX_REQUEST`].
     pub max_request: u32,
+    /// How long a connection spins before a read or write blocks; zero
+    /// never spins ([`crate::DEFAULT_SPIN`], ADR 0017).
+    pub spin: Duration,
+}
+
+/// The size of the read buffer of a connection, and of the response
+/// buffer it keeps between calls.
+const BUFFER: usize = 64 << 10;
+
+/// The bytes read from a connection and not yet consumed.
+struct Input {
+    buf: Vec<u8>,
+    start: usize,
+    end: usize,
+}
+
+impl Input {
+    fn new() -> Input {
+        Input {
+            buf: vec![0; BUFFER],
+            start: 0,
+            end: 0,
+        }
+    }
+
+    /// Reads until `need` bytes are buffered. False if the stream ended
+    /// with nothing buffered; an end in the middle of a frame is an error.
+    /// The buffer grows only to the size of one frame, whose header has
+    /// been checked against the limit before.
+    fn fill<C: Connection>(
+        &mut self,
+        conn: &mut C,
+        need: usize,
+        waiting: &Waiting,
+    ) -> io::Result<bool> {
+        while self.end - self.start < need {
+            if self.start + need > self.buf.len() {
+                self.buf.copy_within(self.start..self.end, 0);
+                self.end -= self.start;
+                self.start = 0;
+                if need > self.buf.len() {
+                    self.buf.resize(need, 0);
+                }
+            }
+            let n = waiting.read(conn, &mut self.buf[self.end..], |c: &C, on| {
+                c.set_nonblocking(on)
+            })?;
+            if n == 0 {
+                return if self.end == self.start {
+                    Ok(false)
+                } else {
+                    Err(io::ErrorKind::UnexpectedEof.into())
+                };
+            }
+            self.end += n;
+        }
+        Ok(true)
+    }
+
+    fn get(&self, len: usize) -> &[u8] {
+        &self.buf[self.start..self.start + len]
+    }
+
+    fn consume(&mut self, len: usize) {
+        self.start += len;
+        if self.start == self.end {
+            self.start = 0;
+            self.end = 0;
+            if self.buf.len() > BUFFER {
+                self.buf = vec![0; BUFFER];
+            }
+        }
+    }
 }
 
 /// Serves one connection until the peer closes it or breaks the protocol.
-pub fn serve_connection<S: Service>(
-    mut conn: impl Connection,
+pub fn serve_connection<S: Service, C: Connection>(
+    mut conn: C,
     dispatcher: &Dispatcher<S>,
+    spin: Duration,
 ) -> io::Result<()> {
+    let waiting = Waiting::new(spin);
+    let switch = |c: &C, on: bool| c.set_nonblocking(on);
+    waiting.prepare(&conn, switch)?;
+    let mut input = Input::new();
+    let mut out = Vec::with_capacity(BUFFER);
     loop {
-        let mut head = [0u8; REQUEST_HEADER_LEN];
-        if !read_full(&mut conn, &mut head)? {
+        if !input.fill(&mut conn, REQUEST_HEADER_LEN, &waiting)? {
             return Ok(());
         }
-        let header = match dispatcher.check_header(&head) {
+        let head: &[u8; REQUEST_HEADER_LEN] = input
+            .get(REQUEST_HEADER_LEN)
+            .try_into()
+            .expect("a whole header");
+        let header = match dispatcher.check_header(head) {
             Checked::Call(h) => h,
             Checked::Refuse(response) => {
-                conn.write_all(&response.to_frame())?;
+                out.clear();
+                response.write_frame(&mut out);
+                waiting.write_all(&mut conn, &out, switch)?;
                 conn.flush()?;
                 return conn.finish();
             }
             Checked::Drop => return Ok(()),
         };
-        let mut payload = vec![0u8; header.len as usize];
-        conn.read_exact(&mut payload)?;
-        let response = dispatcher.call(&header, &payload);
-        conn.write_all(&response.to_frame())?;
-        conn.flush()?;
-    }
-}
-
-/// Fills `buf`; false if the stream ended before the first byte.
-fn read_full(conn: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        match conn.read(&mut buf[filled..]) {
-            Ok(0) if filled == 0 => return Ok(false),
-            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
+        let total = REQUEST_HEADER_LEN + header.len as usize;
+        if !input.fill(&mut conn, total, &waiting)? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        out.clear();
+        dispatcher.call_into(&header, &input.get(total)[REQUEST_HEADER_LEN..], &mut out);
+        input.consume(total);
+        waiting.write_all(&mut conn, &out, switch)?;
+        if out.capacity() > BUFFER {
+            out = Vec::with_capacity(BUFFER);
         }
     }
-    Ok(true)
 }
 
 /// Accepts connections forever, one thread each.
 pub fn serve<S: Service, T: Transport>(
     transport: &T,
     dispatcher: &Dispatcher<S>,
+    spin: Duration,
 ) -> io::Result<()> {
     loop {
         let (conn, _peer) = transport.accept()?;
@@ -77,7 +161,7 @@ pub fn serve<S: Service, T: Transport>(
         std::thread::Builder::new()
             .name("mesa-conn".into())
             .spawn(move || {
-                if let Err(e) = serve_connection(conn, &dispatcher)
+                if let Err(e) = serve_connection(conn, &dispatcher, spin)
                     && e.kind() != io::ErrorKind::UnexpectedEof
                 {
                     eprintln!("mesa: Verbindung beendet: {e}");
@@ -106,19 +190,23 @@ pub fn run<S: Service, C: Clock>(config: &ServerConfig, clock: C) -> Result<(), 
         config.socket.display(),
         config.data_dir.display()
     );
-    serve(&socket, &dispatcher).map_err(|e| format!("{}: {e}", config.socket.display()))
+    serve(&socket, &dispatcher, config.spin)
+        .map_err(|e| format!("{}: {e}", config.socket.display()))
 }
 
 /// The `main` of a generated server: the defaults from `mesa.toml`,
-/// overridden by `--socket`, `--data-dir` and `--map-size`.
+/// overridden by `--socket`, `--data-dir`, `--map-size` and `--spin-us`.
 pub fn main<S: Service>(name: &str, defaults: ServerConfig) -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let usage = format!(
-        "Aufruf: {name} [--socket <pfad>] [--data-dir <pfad>] [--map-size <größe>]\n\n\
-         Standard: --socket {} --data-dir {} --map-size {}",
+        "Aufruf: {name} [--socket <pfad>] [--data-dir <pfad>] [--map-size <größe>] \
+         [--spin-us <µs>]\n\n\
+         Standard: --socket {} --data-dir {} --map-size {} --spin-us {}\n\
+         --spin-us: so lange wartet eine Verbindung aktiv, bevor sie blockiert; 0 schaltet das ab",
         defaults.socket.display(),
         defaults.data_dir.display(),
-        defaults.map_size
+        defaults.map_size,
+        defaults.spin.as_micros()
     );
     match parse_args(defaults, &args) {
         Ok(Some(config)) => match run::<S, _>(&config, mesa_clock::SystemClock) {
@@ -158,6 +246,13 @@ pub fn parse_args(
                 let v = value()?;
                 config.map_size =
                     parse_size(v).ok_or_else(|| format!("`{v}` ist keine Größe wie 1GiB"))?;
+            }
+            "--spin-us" => {
+                let v = value()?;
+                let us: u64 = v
+                    .parse()
+                    .map_err(|_| format!("`{v}` ist keine Zahl von Mikrosekunden"))?;
+                config.spin = Duration::from_micros(us);
             }
             other => return Err(format!("unbekanntes Argument `{other}`")),
         }

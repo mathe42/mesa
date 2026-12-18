@@ -82,6 +82,7 @@ pub fn generate(
                     data_dir: #data_dir.into(),
                     map_size: #map_size,
                     max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
+                    spin: mesa_runtime::DEFAULT_SPIN,
                 },
             )
         }

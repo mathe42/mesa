@@ -7,7 +7,7 @@
 //! frames. The helpers here are the generic glue the generated `match`
 //! arms call with concrete types.
 
-use mesa_proto::frame::{ErrorCode, Response};
+use mesa_proto::frame::{ErrorCode, Response, ResponseFrame, Status};
 use mesa_proto::payload;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -53,13 +53,16 @@ pub trait Service: Send + Sync + 'static {
     /// The method table: which IDs exist and what they are.
     fn method(id: u32) -> Option<MethodKind>;
 
-    /// Decodes the arguments of a query and runs it.
+    /// Decodes the arguments of a query, runs it and appends the whole
+    /// response frame to `out`. On an error, what was appended is
+    /// discarded by the caller.
     fn run_query(
         dbs: &Self::Dbs,
         txn: &crate::RoTxn,
         method: u32,
         payload: &[u8],
-    ) -> Result<Response, RtError>;
+        out: &mut Vec<u8>,
+    ) -> Result<(), RtError>;
 
     /// Decodes and checks the arguments of a transaction. Returns the call
     /// and the canonical encoding of its arguments (for the fingerprint),
@@ -105,23 +108,42 @@ fn bad_payload(message: String) -> Response {
     Response::error(ErrorCode::BadPayload, message)
 }
 
-/// Runs a query returning `Option<R>`.
+/// Appends an `Ok` frame with `value` as payload, encoded in place.
+fn ok_frame<T: Serialize>(out: &mut Vec<u8>, value: &T, flags: u16) {
+    let frame = ResponseFrame::begin(out);
+    payload::encode_into(value, out);
+    frame.finish(out, Status::Ok, flags, 0);
+}
+
+/// Appends a whole response frame: for answers that are not results, such
+/// as [`unknown_method`].
+pub fn respond(out: &mut Vec<u8>, response: &Response) -> Result<(), RtError> {
+    response.write_frame(out);
+    Ok(())
+}
+
+/// Runs a query returning `Option<R>` and appends its response frame.
 pub fn query_one<A: Args, T: Serialize>(
     payload: &[u8],
+    out: &mut Vec<u8>,
     run: impl FnOnce(A) -> Result<Option<T>, RtError>,
-) -> Result<Response, RtError> {
+) -> Result<(), RtError> {
     match decode_args(payload) {
-        Ok(args) => Ok(Response::ok(payload::encode(&run(args)?), 0)),
-        Err(message) => Ok(bad_payload(message)),
+        Ok(args) => {
+            ok_frame(out, &run(args)?, 0);
+            Ok(())
+        }
+        Err(message) => respond(out, &bad_payload(message)),
     }
 }
 
-/// Runs a query returning `Seq<R>`: the rows as payload, `truncated` as
-/// flag.
+/// Runs a query returning `Seq<R>` and appends its response frame: the
+/// rows as payload, `truncated` as flag.
 pub fn query_seq<A: Args, T: Serialize>(
     payload: &[u8],
+    out: &mut Vec<u8>,
     run: impl FnOnce(A) -> Result<Rows<T>, RtError>,
-) -> Result<Response, RtError> {
+) -> Result<(), RtError> {
     match decode_args(payload) {
         Ok(args) => {
             let rows = run(args)?;
@@ -130,9 +152,10 @@ pub fn query_seq<A: Args, T: Serialize>(
             } else {
                 0
             };
-            Ok(Response::ok(payload::encode(&rows.rows), flags))
+            ok_frame(out, &rows.rows, flags);
+            Ok(())
         }
-        Err(message) => Ok(bad_payload(message)),
+        Err(message) => respond(out, &bad_payload(message)),
     }
 }
 

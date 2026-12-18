@@ -6,6 +6,7 @@ mod hand;
 
 use std::io::{Read, Write as _};
 use std::path::Path;
+use std::time::Duration;
 
 use hand::*;
 use mesa_clock::ManualClock;
@@ -109,9 +110,15 @@ impl Service for Todo {
         }
     }
 
-    fn run_query(dbs: &Dbs, txn: &RoTxn, method: u32, payload: &[u8]) -> Result<Response, RtError> {
+    fn run_query(
+        dbs: &Dbs,
+        txn: &RoTxn,
+        method: u32,
+        payload: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), RtError> {
         match method {
-            OPEN_TODOS => service::query_seq(payload, |a: OpenTodosArgs| {
+            OPEN_TODOS => service::query_seq(payload, out, |a: OpenTodosArgs| {
                 prefix_scan(
                     txn,
                     &dbs.todos_by_list,
@@ -122,7 +129,7 @@ impl Service for Todo {
                     |id, r: TodosRow| Row { id, title: r.title },
                 )
             }),
-            _ => Ok(service::unknown_method(method)),
+            _ => service::respond(out, &service::unknown_method(method)),
         }
     }
 
@@ -382,13 +389,27 @@ impl Conn {
 }
 
 #[test]
-fn over_the_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let d = start(&dir.path().join("data"), 1 << 20);
-    let sock = dir.path().join("t.sock");
+fn over_the_socket_spinning() {
+    over_the_socket(mesa_runtime::DEFAULT_SPIN);
+}
+
+#[test]
+fn over_the_socket_blocking() {
+    over_the_socket(Duration::ZERO);
+}
+
+/// A server on a socket in `dir`, with this spin budget.
+fn serve_in(dir: &Path, spin: Duration) -> std::path::PathBuf {
+    let d = start(&dir.join("data"), 1 << 20);
+    let sock = dir.join("t.sock");
     let socket = UnixSocket::bind(&sock).unwrap();
-    let server = d.clone();
-    std::thread::spawn(move || mesa_runtime::serve(&socket, &server));
+    std::thread::spawn(move || mesa_runtime::serve(&socket, &d, spin));
+    sock
+}
+
+fn over_the_socket(spin: Duration) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = serve_in(dir.path(), spin);
 
     let mut c = Conn::connect(&sock);
     let ok = c
@@ -432,6 +453,37 @@ fn over_the_socket() {
     assert!(err.contains("antwortet schon"), "{err}");
 }
 
+/// Frames that arrive in pieces, and payloads larger than the read
+/// buffer, are put together; the connection stays usable.
+#[test]
+fn frames_in_pieces_and_large_payloads() {
+    for spin in [mesa_runtime::DEFAULT_SPIN, Duration::ZERO] {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = serve_in(dir.path(), spin);
+        let mut c = Conn::connect(&sock);
+        let f = frame(CREATE_LIST, rid(1), &payload::encode(&("Stück für Stück",)));
+        for b in &f {
+            c.0.write_all(std::slice::from_ref(b)).unwrap();
+            c.0.flush().unwrap();
+        }
+        let mut head = [0u8; RESPONSE_HEADER_LEN];
+        c.0.read_exact(&mut head).unwrap();
+        let h = ResponseHeader::decode(&head).unwrap();
+        assert_eq!(h.status, Status::Ok);
+        let mut rest = vec![0u8; h.len as usize];
+        c.0.read_exact(&mut rest).unwrap();
+        // 200 KiB of payload: more than the read buffer, below the limit.
+        // The title is too long, so BadPayload, and the connection stays.
+        let big = payload::encode(&("x".repeat(200 << 10),));
+        let r = c.call(&frame(CREATE_LIST, rid(2), &big)).unwrap();
+        assert_eq!(error_code(&r), Some(ErrorCode::BadPayload));
+        let r = c
+            .call(&frame(CREATE_LIST, rid(3), &payload::encode(&("B",))))
+            .unwrap();
+        assert_eq!(r.status, Status::Ok);
+    }
+}
+
 #[test]
 fn stale_socket_file_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
@@ -454,6 +506,7 @@ fn socket_path_length_is_checked_at_start() {
         data_dir: "unused".into(),
         map_size: MAP_SIZE,
         max_request: 1 << 20,
+        spin: mesa_runtime::DEFAULT_SPIN,
     };
     let err = mesa_runtime::run::<Todo, _>(&config, ManualClock::new(0)).unwrap_err();
     assert!(err.contains("Socketpfad"), "{err}");
@@ -467,6 +520,7 @@ fn command_line_overrides_the_defaults() {
         data_dir: "./data".into(),
         map_size: 1 << 30,
         max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
+        spin: mesa_runtime::DEFAULT_SPIN,
     };
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let c = mesa_runtime::parse_args(defaults.clone(), &args(&[]))
@@ -489,6 +543,12 @@ fn command_line_overrides_the_defaults() {
     assert_eq!(c.socket, Path::new("s.sock"));
     assert_eq!(c.data_dir, Path::new("d"));
     assert_eq!(c.map_size, 64 << 20);
+    assert_eq!(c.spin, mesa_runtime::DEFAULT_SPIN);
+    let c = mesa_runtime::parse_args(defaults.clone(), &args(&["--spin-us", "0"]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.spin, Duration::ZERO);
+    assert!(mesa_runtime::parse_args(defaults.clone(), &args(&["--spin-us", "-1"])).is_err());
     assert_eq!(
         mesa_runtime::parse_args(defaults.clone(), &args(&["--help"])).unwrap(),
         None
