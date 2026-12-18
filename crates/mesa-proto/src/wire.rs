@@ -254,6 +254,20 @@ pub fn put_u64(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
+/// `v` as varint into a buffer on the stack; returns the number of bytes,
+/// the same bytes as [`put_u64`].
+#[inline]
+pub fn varint_into(buf: &mut [u8; 10], mut v: u64) -> usize {
+    let mut n = 0;
+    while v >= 0x80 {
+        buf[n] = (v as u8) | 0x80;
+        v >>= 7;
+        n += 1;
+    }
+    buf[n] = v as u8;
+    n + 1
+}
+
 #[inline]
 pub fn put_u32(out: &mut Vec<u8>, v: u32) {
     put_u64(out, u64::from(v));
@@ -281,6 +295,18 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::*;
+
+    proptest! {
+        #[test]
+        fn varint_into_writes_what_put_u64_writes(v in any::<u64>()) {
+            let mut buf = [0u8; 10];
+            let n = varint_into(&mut buf, v);
+            let mut out = Vec::new();
+            put_u64(&mut out, v);
+            prop_assert_eq!(&buf[..n], &out[..]);
+            prop_assert_eq!(n, varint_len(v));
+        }
+    }
 
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     enum Three {

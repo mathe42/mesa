@@ -840,12 +840,12 @@ pub fn prefix_scan_into<I: ScanIndex>(
         each(id, bytes, Some(out))?;
         count += 1;
     }
-    let mut len = Vec::with_capacity(room);
-    wire::put_u64(&mut len, count as u64);
-    out[start..start + len.len()].copy_from_slice(&len);
-    if len.len() < room {
-        out.copy_within(start + room.., start + len.len());
-        out.truncate(out.len() - (room - len.len()));
+    let mut len = [0u8; 10];
+    let n = wire::varint_into(&mut len, count as u64);
+    out[start..start + n].copy_from_slice(&len[..n]);
+    if n < room {
+        out.copy_within(start + room.., start + n);
+        out.truncate(out.len() - (room - n));
     }
     Ok(truncated)
 }
