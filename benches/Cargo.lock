@@ -744,6 +744,7 @@ dependencies = [
  "criterion",
  "mesa-client",
  "mesa-clock",
+ "mesa-proto",
  "mesa-runtime",
  "postgres",
  "rusqlite",

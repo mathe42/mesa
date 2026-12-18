@@ -27,15 +27,31 @@ path = "src/bin/bench-load.rs"
 name = "bench-summary"
 path = "src/bin/bench-summary.rs"
 
+[[bin]]
+name = "bench-stages"
+path = "src/bin/bench-stages.rs"
+
+[[bin]]
+name = "bench-compare"
+path = "src/bin/bench-compare.rs"
+
 [[bench]]
 name = "read"
 harness = false
+
+[features]
+default = ["spin"]
+# The spin before blocking of O1 (ADR 0017): the system
+# `mesa_socket_nospin`. `ab.sh` builds the older side without it, so the
+# same harness measures a state from before O1.
+spin = []
 
 [dependencies]
 todo-server = { path = "../target/mesa/todo/server" }
 todo-client = { path = "../target/mesa/todo/client" }
 mesa-runtime = { path = "../crates/mesa-runtime" }
 mesa-client = { path = "../crates/mesa-client" }
+mesa-proto = { path = "../crates/mesa-proto" }
 mesa-clock = { path = "../crates/mesa-clock" }
 # SQLite compiled in, so every platform measures the same version
 # (ADR 0016).

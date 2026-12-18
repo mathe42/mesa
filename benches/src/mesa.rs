@@ -76,6 +76,15 @@ pub fn over_socket(socket: &Path) -> Mesa<todo_client::SocketExchange> {
     Mesa(TodoClient::connect(socket))
 }
 
+/// A client over the socket that never spins before it blocks (ADR 0017),
+/// for a server started with `--spin-us 0`.
+#[cfg(feature = "spin")]
+pub fn over_socket_blocking(socket: &Path) -> Mesa<todo_client::SocketExchange> {
+    Mesa(TodoClient::with_exchange(
+        todo_client::SocketExchange::with_spin(socket, Duration::ZERO),
+    ))
+}
+
 /// The store copy of a prepared data set, opened in this process. Clone
 /// the dispatcher for more clients.
 pub fn open_in_process(data: &Prepared) -> Result<Dispatcher<todo_server::Server>, String> {
@@ -110,6 +119,15 @@ impl ServerProcess {
     /// Starts `exe` on the server's data directory of `data` and waits
     /// until it accepts connections.
     pub fn start(exe: &Path, data: &Prepared) -> Result<ServerProcess, String> {
+        ServerProcess::start_with(exe, data, &[])
+    }
+
+    /// Like [`ServerProcess::start`], with more arguments for the server.
+    pub fn start_with(
+        exe: &Path,
+        data: &Prepared,
+        extra: &[&str],
+    ) -> Result<ServerProcess, String> {
         if !exe.is_file() {
             return Err(format!(
                 "{} fehlt; zuerst `mesa build examples/todo --release`",
@@ -125,6 +143,7 @@ impl ServerProcess {
             .arg(data.mesa_dir())
             .arg("--map-size")
             .arg(MAP_SIZE.to_string())
+            .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -137,6 +156,11 @@ impl ServerProcess {
 
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// The process ID of the server, for its CPU time.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     fn wait_ready(&mut self) -> Result<(), String> {

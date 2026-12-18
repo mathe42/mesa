@@ -108,3 +108,72 @@ fn the_check_finds_a_difference() {
     let e = check(&mut systems, &data.keys.todos[..1], &[]).unwrap_err();
     assert!(e.contains("verändert"), "{e}");
 }
+
+/// `bench-stages` runs every series on the tiny data set (ADR 0017).
+#[test]
+fn every_stage_runs() {
+    let (_dir, data) = prepared();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_bench-stages"))
+        .args(["--size", "tiny", "--calls", "20", "--dir"])
+        .arg(data.mesa_dir().parent().unwrap())
+        .arg("--server")
+        .arg(server())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for series in [
+        "direkt_get_todo",
+        "direkt_open_todos_gross",
+        "leer_im_prozess",
+        "im_prozess_open_todos_klein",
+        "leer_socket",
+        "leer_socket_nospin",
+    ] {
+        assert!(stdout.contains(&format!("{series}\t20\t")), "{stdout}");
+    }
+}
+
+/// `bench-compare` reads both sides and checks the criteria of O1.
+#[test]
+fn compare_reads_both_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let side = |name: &str, lines: &str| {
+        let run = dir.path().join(name).join("run1");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("load.tsv"),
+            format!("system\tcase\tclients\tcalls\tseconds\tcalls_per_s\tp50_us\tp99_us\n{lines}"),
+        )
+        .unwrap();
+    };
+    side("a", "mesa_socket\tget_todo\t1\t100\t1\t100\t20.00\t40.00\n");
+    side(
+        "b",
+        "mesa_socket\tget_todo\t1\t500\t1\t500\t3.00\t9.00\t6.00\n\
+         mesa_socket_nospin\tget_todo\t1\t110\t1\t110\t17.00\t30.00\t20.00\n",
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_bench-compare"))
+        .arg("--dir")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("| get_todo | 1 | mesa_socket | 100 | 500 | 5.00 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("17.6 % der blockierenden Variante"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("neu / alt = 0.85, verlangt ≤ 0.90: **erfüllt**"),
+        "{stdout}"
+    );
+}

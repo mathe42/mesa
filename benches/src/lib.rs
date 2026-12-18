@@ -172,6 +172,45 @@ fn first_difference(a: &[Row], b: &[Row]) -> String {
     }
 }
 
+/// The CPU time (user and system) the processes `pids` have used so far,
+/// in seconds, as the system counts it: under Linux from
+/// `/proc/<pid>/stat` (in ticks of 1/100 s, `USER_HZ`), under Windows from
+/// `Get-Process` (`TotalProcessorTime`, through PowerShell, which takes a
+/// moment). `None` if the system does not tell.
+pub fn cpu_seconds(pids: &[u32]) -> Option<f64> {
+    if cfg!(windows) {
+        let ids: Vec<String> = pids.iter().map(u32::to_string).collect();
+        let out = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "$t = 0; Get-Process -Id {} | ForEach-Object {{ $t += $_.TotalProcessorTime.TotalSeconds }}; \
+                     [string]$t",
+                    ids.join(",")
+                ),
+            ])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .replace(',', ".")
+            .parse()
+            .ok()
+    } else {
+        let mut ticks = 0u64;
+        for pid in pids {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // The name in parentheses may contain spaces; fields 14 and 15
+            // (utime, stime) come after it.
+            let rest = &stat[stat.rfind(')')? + 2..];
+            let f: Vec<&str> = rest.split(' ').collect();
+            ticks += f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+        }
+        Some(ticks as f64 / 100.0)
+    }
+}
+
 /// The command line of the bench programs: `--name value` pairs.
 pub struct Args {
     pairs: Vec<(String, String)>,

@@ -11,8 +11,17 @@
 //! by its number in `bench_keys_*`) through the Rust client, for the
 //! cross-check with libpq.
 //!
+//! `mesa_socket_nospin` is Mesa over the socket without the spin before
+//! blocking, on client and server (`--spin-us 0`; ADR 0017). Each socket
+//! system gets its own server process, started before its measurements and
+//! stopped after them.
+//!
+//! The CPU time of a measurement is that of this process and, over the
+//! socket, of the server process, from the system ([`cpu_seconds`]), taken
+//! while the clients wait between warm-up and the counted seconds.
+//!
 //! Prints one tab-separated line per measurement:
-//! `system case clients calls seconds calls_per_s p50_us p99_us`.
+//! `system case clients calls seconds calls_per_s p50_us p99_us cpu_us_per_call`.
 //!
 //! `bench-load [--size full|tiny] [--dir <pfad>] [--server <exe>]
 //!  [--pg <conninfo>] [--systems a,b] [--cases a,b] [--clients 1,4,8]
@@ -25,7 +34,7 @@ use std::time::{Duration, Instant};
 use mesa_bench::data::Prepared;
 use mesa_bench::mesa::{self, ServerProcess};
 use mesa_bench::sqlite::Sqlite;
-use mesa_bench::{Args, Backend, key_order, pg, run_main};
+use mesa_bench::{Args, Backend, cpu_seconds, key_order, pg, run_main};
 use mesa_runtime::Dispatcher;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,7 +93,7 @@ impl Case {
 
 /// What a client thread connects to.
 struct Targets<'a> {
-    socket: &'a Path,
+    socket: Option<&'a Path>,
     dispatcher: &'a Dispatcher<todo_server::Server>,
     sqlite: &'a Path,
     pg: Option<&'a str>,
@@ -96,8 +105,14 @@ impl Targets<'_> {
             self.pg
                 .ok_or_else(|| format!("`{system}` braucht --pg <conninfo>"))
         };
+        let socket = || {
+            self.socket
+                .ok_or_else(|| format!("`{system}` hat keinen Server"))
+        };
         Ok(match system {
-            "mesa_socket" => Box::new(mesa::over_socket(self.socket)),
+            "mesa_socket" => Box::new(mesa::over_socket(socket()?)),
+            #[cfg(feature = "spin")]
+            "mesa_socket_nospin" => Box::new(mesa::over_socket_blocking(socket()?)),
             "mesa_inproc" => Box::new(mesa::in_process(self.dispatcher)),
             "sqlite" => Box::new(Sqlite::open(self.sqlite)?),
             "postgres" => Box::new(pg::Pg::connect(pg()?)?),
@@ -157,7 +172,9 @@ struct Settings {
     secs: Duration,
 }
 
-/// One measurement: `clients` threads on `system` with `case`.
+/// One measurement: `clients` threads on `system` with `case`. Returns
+/// the latencies, the counted seconds and the CPU seconds of `pids` in
+/// that time (NaN if unknown).
 fn measure(
     targets: &Targets,
     data: &Prepared,
@@ -165,29 +182,42 @@ fn measure(
     case: Case,
     clients: usize,
     settings: &Settings,
-) -> Result<(Histogram, f64), String> {
+    pids: &[u32],
+) -> Result<(Histogram, f64, f64), String> {
     let keys: Vec<u64> = if system == "postgres_keyed" {
         (1..=case.keys(data).len() as u64).collect()
     } else {
         case.keys(data).to_vec()
     };
     let barrier = Barrier::new(clients);
+    // The clients and this thread: after the warm-up, the CPU time is
+    // taken while the clients wait; then they count.
+    let warm = Barrier::new(clients + 1);
+    let go = Barrier::new(clients + 1);
+    let mut cpu_before = f64::NAN;
     let results: Vec<Result<(Histogram, f64), String>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..clients)
             .map(|c| {
-                let barrier = &barrier;
+                let (barrier, warm, go) = (&barrier, &warm, &go);
                 let keys = &keys;
                 s.spawn(move || -> Result<(Histogram, f64), String> {
                     let connected = targets.connect(system, case);
                     barrier.wait();
-                    let mut backend = connected?;
                     let order = key_order(keys, 0xC11E_0000 + c as u64);
                     let mut i = 0;
-                    let warm_until = Instant::now() + settings.warmup;
-                    while Instant::now() < warm_until {
-                        case.call(backend.as_mut(), order[i])?;
-                        i = (i + 1) % order.len();
-                    }
+                    // Every client passes both barriers, also after an
+                    // error, so that nobody waits forever.
+                    let warmed = connected.and_then(|mut backend| {
+                        let warm_until = Instant::now() + settings.warmup;
+                        while Instant::now() < warm_until {
+                            case.call(backend.as_mut(), order[i])?;
+                            i = (i + 1) % order.len();
+                        }
+                        Ok(backend)
+                    });
+                    warm.wait();
+                    go.wait();
+                    let mut backend = warmed?;
                     let mut hist = Histogram::new();
                     let start = Instant::now();
                     let until = start + settings.secs;
@@ -204,6 +234,9 @@ fn measure(
                 })
             })
             .collect();
+        warm.wait();
+        cpu_before = cpu_seconds(pids).unwrap_or(f64::NAN);
+        go.wait();
         handles
             .into_iter()
             .map(|h| {
@@ -212,6 +245,7 @@ fn measure(
             })
             .collect()
     });
+    let cpu = cpu_seconds(pids).unwrap_or(f64::NAN) - cpu_before;
     let mut all = Histogram::new();
     let mut secs: f64 = 0.0;
     for r in results {
@@ -219,7 +253,22 @@ fn measure(
         all.merge(&h);
         secs = secs.max(s);
     }
-    Ok((all, secs))
+    Ok((all, secs, cpu))
+}
+
+/// The server of a socket system: its own process, with the spin of the
+/// system.
+fn server_for(args: &Args, data: &Prepared, system: &str) -> Result<Option<ServerProcess>, String> {
+    Ok(match system {
+        "mesa_socket" => Some(ServerProcess::start(&args.server(), data)?),
+        #[cfg(feature = "spin")]
+        "mesa_socket_nospin" => Some(ServerProcess::start_with(
+            &args.server(),
+            data,
+            &["--spin-us", "0"],
+        )?),
+        _ => None,
+    })
 }
 
 fn list(args: &Args, name: &str, default: &str) -> Vec<String> {
@@ -274,27 +323,34 @@ fn main() -> std::process::ExitCode {
             secs: seconds(&args, "secs", 10)?,
         };
 
-        let server = ServerProcess::start(&args.server(), &data)?;
         let dispatcher = mesa::open_in_process(&data)?;
-        let targets = Targets {
-            socket: server.socket(),
-            dispatcher: &dispatcher,
-            sqlite: &data.sqlite_path(),
-            pg: args.get("pg"),
-        };
+        let sqlite = data.sqlite_path();
 
-        println!("system\tcase\tclients\tcalls\tseconds\tcalls_per_s\tp50_us\tp99_us");
+        println!(
+            "system\tcase\tclients\tcalls\tseconds\tcalls_per_s\tp50_us\tp99_us\tcpu_us_per_call"
+        );
         for system in &systems {
+            let server = server_for(&args, &data, system)?;
+            let mut pids = vec![std::process::id()];
+            pids.extend(server.as_ref().map(ServerProcess::pid));
+            let targets = Targets {
+                socket: server.as_ref().map(ServerProcess::socket),
+                dispatcher: &dispatcher,
+                sqlite: &sqlite,
+                pg: args.get("pg"),
+            };
             for &case in &cases {
                 for &n in &clients {
-                    let (hist, secs) = measure(&targets, &data, system, case, n, &settings)?;
+                    let (hist, secs, cpu) =
+                        measure(&targets, &data, system, case, n, &settings, &pids)?;
                     let calls = hist.total();
                     println!(
-                        "{system}\t{}\t{n}\t{calls}\t{secs:.3}\t{:.0}\t{:.2}\t{:.2}",
+                        "{system}\t{}\t{n}\t{calls}\t{secs:.3}\t{:.0}\t{:.2}\t{:.2}\t{:.2}",
                         case.name(),
                         calls as f64 / secs,
                         hist.quantile_us(0.50),
-                        hist.quantile_us(0.99)
+                        hist.quantile_us(0.99),
+                        cpu * 1e6 / calls as f64
                     );
                 }
             }

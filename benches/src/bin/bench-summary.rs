@@ -7,7 +7,8 @@
 //! - `--load a.tsv,b.tsv`: the output of `bench-load` (and of the
 //!   `pgbench` lines in the same format); per system, case and number of
 //!   clients the median of the throughputs and their range, and the median
-//!   of p50 and p99.
+//!   of p50, p99 and, where `bench-load` measured it, of the CPU time per
+//!   call (ADR 0017).
 //!
 //! Each table is followed by the ratio to `mesa_socket`.
 //!
@@ -19,8 +20,9 @@ use std::path::{Path, PathBuf};
 use mesa_bench::{Args, run_main};
 
 const CASES: [&str; 3] = ["get_todo", "open_todos_klein", "open_todos_gross"];
-const SYSTEMS: [&str; 6] = [
+const SYSTEMS: [&str; 7] = [
     "mesa_socket",
+    "mesa_socket_nospin",
     "mesa_inproc",
     "sqlite",
     "postgres",
@@ -131,6 +133,7 @@ struct Load {
     calls_per_s: f64,
     p50: f64,
     p99: f64,
+    cpu: f64,
 }
 
 type LoadKey = (String, String, usize);
@@ -143,7 +146,8 @@ fn read_load(file: &Path, into: &mut BTreeMap<LoadKey, Vec<Load>>) -> Result<(),
     {
         let f: Vec<&str> = line.split('\t').collect();
         let bad = || format!("{}: Zeile `{line}` unlesbar", file.display());
-        if f.len() != 8 {
+        // 8 columns, or 9 with the CPU time per call (ADR 0017).
+        if f.len() != 8 && f.len() != 9 {
             return Err(bad());
         }
         let num = |s: &str| -> f64 { s.parse().unwrap_or(f64::NAN) };
@@ -154,6 +158,7 @@ fn read_load(file: &Path, into: &mut BTreeMap<LoadKey, Vec<Load>>) -> Result<(),
                 calls_per_s: num(f[5]),
                 p50: num(f[6]),
                 p99: num(f[7]),
+                cpu: f.get(8).map_or(f64::NAN, |c| num(c)),
             });
     }
     Ok(())
@@ -182,20 +187,22 @@ fn load_tables(files: &[PathBuf]) -> Result<(), String> {
     println!();
     println!(
         "Aufrufe/s: Median und Spannweite über die Läufe; p50 und p99 in µs: Median über die Läufe. \
-         pgbench meldet keine Perzentile."
+         pgbench meldet keine Perzentile. CPU: µs CPU-Zeit je Aufruf (Client- und Serverprozess), \
+         Median über die Läufe."
     );
     println!();
-    println!("| Fall | Clients | System | Aufrufe/s | Spannweite | p50 | p99 |");
-    println!("| --- | ---: | --- | ---: | ---: | ---: | ---: |");
+    println!("| Fall | Clients | System | Aufrufe/s | Spannweite | p50 | p99 | CPU |");
+    println!("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |");
     let mut through: BTreeMap<(&str, usize, &str), f64> = BTreeMap::new();
     for key in &keys {
         let runs = &all[*key];
         let (cps, lo, hi) = spread(&runs.iter().map(|r| r.calls_per_s).collect::<Vec<_>>());
         let (p50, _, _) = spread(&runs.iter().map(|r| r.p50).collect::<Vec<_>>());
         let (p99, _, _) = spread(&runs.iter().map(|r| r.p99).collect::<Vec<_>>());
+        let (cpu, _, _) = spread(&runs.iter().map(|r| r.cpu).collect::<Vec<_>>());
         through.insert((key.1.as_str(), key.2, key.0.as_str()), cps);
         println!(
-            "| {} | {} | {} | {} | {} – {} | {} | {} |",
+            "| {} | {} | {} | {} | {} – {} | {} | {} | {} |",
             key.1,
             key.2,
             key.0,
@@ -203,7 +210,8 @@ fn load_tables(files: &[PathBuf]) -> Result<(), String> {
             fmt(lo, 0),
             fmt(hi, 0),
             fmt(p50, 2),
-            fmt(p99, 2)
+            fmt(p99, 2),
+            fmt(cpu, 2)
         );
     }
     println!();
