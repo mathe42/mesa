@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 
 use mesa_clock::Clock;
 use mesa_proto::frame::{
-    ErrorCode, HeaderError, REQUEST_HEADER_LEN, RequestHeader, RequestId, Response,
+    ErrorCode, HeaderError, REQUEST_HEADER_LEN, RESPONSE_HEADER_LEN, RequestHeader, RequestId,
+    Response,
 };
 use mesa_proto::payload;
 
@@ -161,7 +162,8 @@ impl<S: Service> Dispatcher<S> {
                 if payload.len() != h.len as usize {
                     return (Vec::new(), After::Close);
                 }
-                let mut out = Vec::new();
+                // Room for a small answer at once; larger ones grow.
+                let mut out = Vec::with_capacity(RESPONSE_HEADER_LEN + 256);
                 self.call_into(&h, payload, &mut out);
                 (out, After::Continue)
             }

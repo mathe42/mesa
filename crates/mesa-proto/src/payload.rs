@@ -13,10 +13,34 @@ pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {
 
 /// Appends the postcard encoding of a value to `out`: the same bytes as
 /// [`encode`], without a buffer of its own.
+#[inline]
 pub fn encode_into<T: Serialize>(value: &T, out: &mut Vec<u8>) {
-    let buf = std::mem::take(out);
-    *out = postcard::to_extend(value, buf)
-        .expect("payloads consist of plain values that postcard encodes");
+    postcard::serialize_with_flavor(value, Append(out))
+        .expect("payloads consist of plain values that postcard encodes")
+}
+
+/// A postcard flavor that appends to a vector, slices at once (the
+/// flavor of `to_extend` appends byte by byte).
+struct Append<'a>(&'a mut Vec<u8>);
+
+impl postcard::ser_flavors::Flavor for Append<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn try_push(&mut self, data: u8) -> postcard::Result<()> {
+        self.0.push(data);
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        self.0.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<()> {
+        Ok(())
+    }
 }
 
 /// Decodes a payload. Bytes left after the value are an error, so that
