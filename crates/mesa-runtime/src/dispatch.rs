@@ -14,6 +14,8 @@ use mesa_proto::frame::{
 };
 use mesa_proto::payload;
 
+use mesa_lmdb::{ResetTxn, RoTxn};
+
 use crate::service::{MethodKind, Service, unknown_method};
 use crate::{RtError, Store};
 
@@ -48,6 +50,55 @@ pub enum Checked {
     Refuse(Response),
     /// Not a Mesa frame: close without an answer.
     Drop,
+}
+
+/// The read transaction of a connection between its calls (ADR 0018, B1;
+/// ADR 0019): reset after each query, renewed for the next, so a query
+/// does not begin a transaction of its own. Renewing reads the last
+/// committed state. Not `Send`: it belongs to the connection's thread.
+#[derive(Default)]
+pub struct ReadSlot<'e> {
+    reset: Option<ResetTxn<'e>>,
+    /// For one call only: the transaction ends instead of being reset.
+    once: bool,
+}
+
+impl<'e> ReadSlot<'e> {
+    pub fn new() -> Self {
+        ReadSlot::default()
+    }
+
+    /// A slot for a single call, which keeps nothing.
+    fn once() -> Self {
+        ReadSlot {
+            reset: None,
+            once: true,
+        }
+    }
+
+    /// Frees the handle: before the connection blocks, so an idle
+    /// connection holds nothing of the store.
+    pub fn release(&mut self) {
+        self.reset = None;
+    }
+
+    /// Whether a reset transaction waits for the next query.
+    pub fn holds(&self) -> bool {
+        self.reset.is_some()
+    }
+
+    fn txn(&mut self, env: &'e mesa_lmdb::Env) -> Result<RoTxn<'e>, RtError> {
+        Ok(match self.reset.take() {
+            Some(reset) => reset.renew()?,
+            None => env.read_txn()?,
+        })
+    }
+
+    fn keep(&mut self, txn: RoTxn<'e>) {
+        if !self.once {
+            self.reset = Some(txn.reset());
+        }
+    }
 }
 
 /// Dispatches calls to the generated functions. Cheap to clone: one per
@@ -112,8 +163,21 @@ impl<S: Service> Dispatcher<S> {
     }
 
     /// Runs one call whose header passed [`Dispatcher::check_header`] and
-    /// appends the whole response frame to `out`.
+    /// appends the whole response frame to `out`; a query reads in a
+    /// transaction of its own.
     pub fn call_into(&self, header: &RequestHeader, payload: &[u8], out: &mut Vec<u8>) {
+        self.call_in(header, payload, out, &mut ReadSlot::once());
+    }
+
+    /// [`Dispatcher::call_into`] for a connection: a query reads in the
+    /// transaction of `slot`, renewed.
+    pub fn call_in<'e>(
+        &'e self,
+        header: &RequestHeader,
+        payload: &[u8],
+        out: &mut Vec<u8>,
+        slot: &mut ReadSlot<'e>,
+    ) {
         let Some(kind) = S::method(header.method) else {
             return unknown_method(header.method).write_frame(out);
         };
@@ -136,7 +200,7 @@ impl<S: Service> Dispatcher<S> {
         }
         let start = out.len();
         let result = match kind {
-            MethodKind::Query => self.query(header.method, payload, out),
+            MethodKind::Query => self.query(header.method, payload, out, slot),
             MethodKind::Txn => self.txn(header, payload).map(|r| r.write_frame(out)),
         };
         if let Err(e) = result {
@@ -170,9 +234,17 @@ impl<S: Service> Dispatcher<S> {
         }
     }
 
-    fn query(&self, method: u32, payload: &[u8], out: &mut Vec<u8>) -> Result<(), RtError> {
-        let txn = self.env.read_txn()?;
-        S::run_query(&self.dbs, &txn, method, payload, out)
+    fn query<'e>(
+        &'e self,
+        method: u32,
+        payload: &[u8],
+        out: &mut Vec<u8>,
+        slot: &mut ReadSlot<'e>,
+    ) -> Result<(), RtError> {
+        let txn = slot.txn(&self.env)?;
+        let result = S::run_query(&self.dbs, &txn, method, payload, out);
+        slot.keep(txn);
+        result
     }
 
     fn txn(&self, header: &RequestHeader, payload: &[u8]) -> Result<Response, RtError> {

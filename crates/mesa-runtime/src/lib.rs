@@ -28,7 +28,7 @@ pub mod service;
 mod store;
 mod transport;
 
-pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher};
+pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher, ReadSlot};
 pub use error::{RtError, TxnError};
 /// The data format of postcard without serde, for generated code
 /// (ADR 0018).

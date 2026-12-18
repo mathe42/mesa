@@ -453,6 +453,62 @@ fn over_the_socket(spin: Duration) {
     assert!(err.contains("antwortet schon"), "{err}");
 }
 
+/// The read transaction a connection keeps between queries is renewed for
+/// each: a write is visible to the next read of the same connection
+/// (ADR 0019), with and without the spin before blocking.
+#[test]
+fn a_write_is_seen_by_the_next_read_of_the_connection() {
+    for spin in [mesa_runtime::DEFAULT_SPIN, Duration::ZERO] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(
+            &dir.path().join("data"),
+            MAP_SIZE,
+            &SPEC,
+            ManualClock::new(1),
+            IdKeys::Fixed(&keys),
+        )
+        .unwrap();
+        let db = Dbs::new(&store);
+        let list = store.write(|w| create_list(w, &db, "L")).unwrap().unwrap();
+        let todo = store
+            .write(|w| add_todo(w, &db, list, "T", Priority::Normal, None))
+            .unwrap()
+            .unwrap();
+        let d = Dispatcher::<Todo>::start(store, 1 << 20).0;
+        let sock = dir.path().join("t.sock");
+        let socket = UnixSocket::bind(&sock).unwrap();
+        std::thread::spawn(move || mesa_runtime::serve(&socket, &d, spin));
+
+        let mut c = Conn::connect(&sock);
+        let open = |c: &mut Conn| -> usize {
+            let r = c
+                .call(&frame(
+                    OPEN_TODOS,
+                    RequestId::NONE,
+                    &payload::encode(&(list,)),
+                ))
+                .unwrap();
+            assert_eq!(r.status, Status::Ok);
+            payload::decode::<Vec<(u64, String)>>(&r.payload)
+                .unwrap()
+                .len()
+        };
+        assert_eq!(open(&mut c), 1);
+        for i in 0..100u8 {
+            let done = i % 2 == 0;
+            let r = c
+                .call(&frame(
+                    SET_DONE,
+                    rid(i + 1),
+                    &payload::encode(&(todo, done)),
+                ))
+                .unwrap();
+            assert_eq!(r.status, Status::Ok, "{r:?}");
+            assert_eq!(open(&mut c), usize::from(!done), "after write {i}");
+        }
+    }
+}
+
 /// Frames that arrive in pieces, and payloads larger than the read
 /// buffer, are put together; the connection stays usable.
 #[test]

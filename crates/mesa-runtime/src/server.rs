@@ -15,7 +15,7 @@ use mesa_clock::Clock;
 use mesa_proto::frame::REQUEST_HEADER_LEN;
 use mesa_proto::stream::Waiting;
 
-use crate::dispatch::{Checked, Dispatcher};
+use crate::dispatch::{Checked, Dispatcher, ReadSlot};
 use crate::service::Service;
 use crate::transport::{Connection, Transport, UnixSocket};
 use crate::{IdKeys, Store};
@@ -64,6 +64,7 @@ impl Input {
         conn: &mut C,
         need: usize,
         waiting: &Waiting,
+        slot: &mut ReadSlot<'_>,
     ) -> io::Result<bool> {
         while self.end - self.start < need {
             if self.start + need > self.buf.len() {
@@ -74,9 +75,14 @@ impl Input {
                     self.buf.resize(need, 0);
                 }
             }
-            let n = waiting.read(conn, &mut self.buf[self.end..], |c: &C, on| {
-                c.set_nonblocking(on)
-            })?;
+            // Before the connection blocks, it frees its read transaction
+            // (ADR 0019).
+            let n = waiting.read_then(
+                conn,
+                &mut self.buf[self.end..],
+                |c: &C, on| c.set_nonblocking(on),
+                || slot.release(),
+            )?;
             if n == 0 {
                 return if self.end == self.start {
                     Ok(false)
@@ -116,8 +122,10 @@ pub fn serve_connection<S: Service, C: Connection>(
     waiting.prepare(&conn, switch)?;
     let mut input = Input::new();
     let mut out = Vec::with_capacity(BUFFER);
+    // The read transaction of this connection between its queries.
+    let mut slot = ReadSlot::new();
     loop {
-        if !input.fill(&mut conn, REQUEST_HEADER_LEN, &waiting)? {
+        if !input.fill(&mut conn, REQUEST_HEADER_LEN, &waiting, &mut slot)? {
             return Ok(());
         }
         let head: &[u8; REQUEST_HEADER_LEN] = input
@@ -136,11 +144,16 @@ pub fn serve_connection<S: Service, C: Connection>(
             Checked::Drop => return Ok(()),
         };
         let total = REQUEST_HEADER_LEN + header.len as usize;
-        if !input.fill(&mut conn, total, &waiting)? {
+        if !input.fill(&mut conn, total, &waiting, &mut slot)? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         out.clear();
-        dispatcher.call_into(&header, &input.get(total)[REQUEST_HEADER_LEN..], &mut out);
+        dispatcher.call_in(
+            &header,
+            &input.get(total)[REQUEST_HEADER_LEN..],
+            &mut out,
+            &mut slot,
+        );
         input.consume(total);
         waiting.write_all(&mut conn, &out, switch)?;
         if out.capacity() > BUFFER {

@@ -56,6 +56,23 @@ impl Waiting {
         buf: &mut [u8],
         set_nonblocking: impl Fn(&S, bool) -> io::Result<()>,
     ) -> io::Result<usize> {
+        self.read_then(s, buf, set_nonblocking, || {})
+    }
+
+    /// Like [`Waiting::read`], and calls `before_block` right before a read
+    /// that may block: after the spin budget, or every time without one.
+    /// A server frees what an idle connection should not hold there
+    /// (ADR 0019).
+    pub fn read_then<S: Read>(
+        &self,
+        s: &mut S,
+        buf: &mut [u8],
+        set_nonblocking: impl Fn(&S, bool) -> io::Result<()>,
+        mut before_block: impl FnMut(),
+    ) -> io::Result<usize> {
+        if !self.spins() {
+            before_block();
+        }
         let mut deadline = None;
         loop {
             match s.read(buf) {
@@ -64,6 +81,7 @@ impl Waiting {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && self.spins() => {
                     let end = *deadline.get_or_insert_with(|| Instant::now() + self.spin);
                     if Instant::now() >= end {
+                        before_block();
                         set_nonblocking(s, false)?;
                         let n = loop {
                             match s.read(buf) {
@@ -198,6 +216,27 @@ mod tests {
         assert_eq!(w.read(&mut s, &mut buf, switch).unwrap(), 3);
         assert_eq!(s.switches.get(), 2);
         assert!(!s.blocking.get(), "non-blocking again");
+    }
+
+    #[test]
+    fn before_blocking_the_hook_runs() {
+        let mut calls = 0;
+        let w = Waiting::new(Duration::from_secs(10));
+        let mut s = Busy::new(100, b"abc");
+        let mut buf = [0u8; 8];
+        w.read_then(&mut s, &mut buf, switch, || calls += 1)
+            .unwrap();
+        assert_eq!(calls, 0, "spun, never blocked");
+        let w = Waiting::new(Duration::from_nanos(1));
+        let mut s = Busy::new(usize::MAX, b"abc");
+        w.read_then(&mut s, &mut buf, switch, || calls += 1)
+            .unwrap();
+        assert_eq!(calls, 1, "blocked once");
+        let w = Waiting::new(Duration::ZERO);
+        let mut s = Busy::new(0, b"abc");
+        w.read_then(&mut s, &mut buf, switch, || calls += 1)
+            .unwrap();
+        assert_eq!(calls, 2, "without a budget every read may block");
     }
 
     #[test]
