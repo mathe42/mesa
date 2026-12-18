@@ -212,8 +212,19 @@ fn a_killed_migration_leaves_one_format_whole() {
     let whole = start.elapsed();
     assert!(out.status.success(), "{}", stderr(&out));
 
+    // The kill comes later each round, from at once onwards: at least 12
+    // rounds, and on until a kill came after the end of a run. How long a
+    // run takes varies a lot with the machine and its disk (a CI runner
+    // may need several times the probe), so the delays are not bounded by
+    // a fixed multiple of it; after 60 rounds (ten times the probe) the
+    // test gives up.
     let (mut old, mut new) = (0, 0);
-    for round in 0..12u32 {
+    let mut round = 0u32;
+    while round < 12 || new == 0 {
+        assert!(
+            round < 60,
+            "nach {round} Runden kein vollständiger Lauf: {old} / {new}"
+        );
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("data")).unwrap();
         std::fs::copy(&original, dir.path().join("data/data.mdb")).unwrap();
@@ -222,7 +233,6 @@ fn a_killed_migration_leaves_one_format_whole() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        // From at once to well after a whole run: both outcomes occur.
         std::thread::sleep(whole.mul_f64(f64::from(round) / 6.0));
         let _ = child.kill();
         let _ = child.wait();
@@ -248,9 +258,11 @@ fn a_killed_migration_leaves_one_format_whole() {
         assert!(out.status.success(), "Runde {round}: {}", stderr(&out));
         let store = create_store(&dir.path().join("data"), ManualClock::new(0));
         check_values(&store).unwrap_or_else(|e| panic!("Runde {round}: {e}"));
+        round += 1;
     }
     eprintln!(
-        "Migration ({} ms): {old}-mal Formatversion 1 unverändert, {new}-mal Formatversion 2",
+        "Migration ({} ms), {round} Runden: {old}-mal Formatversion 1 unverändert, \
+         {new}-mal Formatversion 2",
         whole.as_millis()
     );
     assert!(old > 0 && new > 0, "nur ein Ausgang: {old} / {new}");
