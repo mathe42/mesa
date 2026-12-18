@@ -976,8 +976,12 @@ pub fn prefix_scan_into<I: ScanIndex>(
             truncated = true;
             break;
         }
+        let before = out.len();
         each(id, bytes, Some(out))?;
         count += 1;
+        if count == 1 {
+            reserve_rows(out, out.len() - before, limit);
+        }
     }
     let mut len = [0u8; 10];
     let n = wire::varint_into(&mut len, count as u64);
@@ -1044,8 +1048,12 @@ pub fn prefix_scan_entries_into<I: ScanIndex>(
             truncated = true;
             break;
         }
+        let before = out.len();
         each(id, key, I::include(value), Some(out))?;
         count += 1;
+        if count == 1 {
+            reserve_rows(out, out.len() - before, limit);
+        }
     }
     let mut len = [0u8; 10];
     let n = wire::varint_into(&mut len, count as u64);
@@ -1056,6 +1064,17 @@ pub fn prefix_scan_entries_into<I: ScanIndex>(
     }
     Ok(truncated)
 }
+
+/// After the first record of a scan: room for as many more of its size as
+/// the limit allows, at most [`RESERVE_MAX`] bytes, so the buffer grows
+/// once instead of doubling again and again. A buffer that is kept between
+/// calls (a connection's) has the room already.
+fn reserve_rows(out: &mut Vec<u8>, record: usize, limit: usize) {
+    out.reserve(record.saturating_mul(limit.saturating_sub(1)).min(RESERVE_MAX));
+}
+
+/// The most [`reserve_rows`] reserves at once.
+const RESERVE_MAX: usize = 64 << 10;
 
 /// Whether any index entry starts with `prefix`: `exists` over an index
 /// access. Neither the row nor its key is decoded.
