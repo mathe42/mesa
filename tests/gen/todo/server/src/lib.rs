@@ -347,7 +347,7 @@ pub fn todos_by_list_include(bytes: &[u8]) -> Option<[usize; 4]> {
             r.variant(3)?;
             at[2] = r.pos();
             if r.option()? {
-                r.i64()?;
+                r.skip_varint()?;
             }
 
             at[3] = r.pos();
