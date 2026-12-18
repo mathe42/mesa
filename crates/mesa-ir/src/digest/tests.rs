@@ -60,10 +60,24 @@ fn example_from_the_spec() {
 /// Cross-checked with an independent Python script over
 /// `tests/lir/todo.lir.json`. A change here means every TODO database
 /// refuses to open.
+///
+/// Since O3 `todos.by_list` has `include(title, priority, due)` (ADR 0020).
+/// Without it the digest is the one of format version 1, which `--migrate`
+/// expects in a database of that version.
 #[test]
 fn todo_digest_is_pinned() {
     assert_eq!(
         hex(&schema_digest(&todo())),
+        "b8852286e0085cb44dcaf1cdbd1a2bb79039cb2ceb663affd3faac2e5c2b26bb"
+    );
+    let mut format1 = todo();
+    for t in &mut format1.tables {
+        for i in &mut t.indexes {
+            i.include.clear();
+        }
+    }
+    assert_eq!(
+        hex(&schema_digest(&format1)),
         "b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82"
     );
 }

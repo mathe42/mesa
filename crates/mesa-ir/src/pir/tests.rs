@@ -33,7 +33,8 @@ fn one_plan_per_operation_in_source_order() {
 
 #[test]
 fn index_access_becomes_a_typed_prefix_scan() {
-    let (_, pir) = todo();
+    // Without `include`, as before P-IR v2.
+    let pir = todo_with_include(&[]);
     let q = query(&pir, "open_todos");
     assert_eq!(
         q.source,
@@ -195,7 +196,8 @@ fn guard_has_no_plan() {
 
 #[test]
 fn text_form() {
-    let (_, pir) = todo();
+    // Without `include`, as before P-IR v2.
+    let pir = todo_with_include(&[]);
     assert_eq!(
         query(&pir, "open_todos").to_string(),
         "Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1\n\
@@ -312,8 +314,8 @@ fn updates_rewrite_entries_whose_include_changes() {
             .to_string()
             .contains("PutRow      table=todos  reindex=[]  rewrite=[by_list]")
     );
-    let plain = todo();
-    match &txn(&plain.1, "rename_todo").steps[..] {
+    let plain = todo_with_include(&[]);
+    match &txn(&plain, "rename_todo").steps[..] {
         [.., Step::Update { rewrite, .. }] => assert!(rewrite.is_empty()),
         other => panic!("{other:?}"),
     }

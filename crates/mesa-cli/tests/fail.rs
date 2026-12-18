@@ -181,6 +181,8 @@ fn todo_example_checks_clean() {
         stdout.trim_end(),
         "ok: todo – 2 Tabellen, 5 Abfragen, 6 Transaktionen"
     );
+    // Without warnings, M2501 included (ADR 0020).
+    assert!(stderr.is_empty(), "{stderr}");
 }
 
 #[test]

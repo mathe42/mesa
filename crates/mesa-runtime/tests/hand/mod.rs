@@ -18,14 +18,19 @@ use serde::{Deserialize, Serialize};
 /// SHA-256 of the canonical schema of `todo.mesa` (`spec/storage.md`);
 /// `the_hand_spec_matches_the_lir` checks it against the L-IR.
 pub const SCHEMA_DIGEST: [u8; 32] = [
+    0xb8, 0x85, 0x22, 0x86, 0xe0, 0x08, 0x5c, 0xb4, 0x4d, 0xca, 0xf1, 0xcd, 0xbd, 0x1a, 0x2b, 0xb7,
+    0x90, 0x39, 0xcb, 0x2c, 0xeb, 0x66, 0x3a, 0xff, 0xd3, 0xfa, 0xac, 0x2e, 0x5c, 0x2b, 0x26, 0xbb,
+];
+
+/// The same schema without `include`: format version 1 (ADR 0020).
+pub const SCHEMA_DIGEST_FORMAT1: [u8; 32] = [
     0xb3, 0x3f, 0x71, 0x8a, 0xa2, 0xef, 0x18, 0x01, 0xe4, 0x4f, 0x60, 0x8e, 0x67, 0x8c, 0xdf, 0xb0,
     0x9f, 0xb9, 0x67, 0xfc, 0x51, 0x50, 0xa9, 0x9b, 0x14, 0xd9, 0xea, 0xdc, 0x8d, 0x8b, 0x5c, 0x82,
 ];
 
 pub const SPEC: StoreSpec = StoreSpec {
     schema_digest: SCHEMA_DIGEST,
-    // The TODO app here has no `include`: the same digest in format 1.
-    format1_digest: SCHEMA_DIGEST,
+    format1_digest: SCHEMA_DIGEST_FORMAT1,
     tables: &[
         TableSpec {
             name: "lists",
@@ -170,7 +175,19 @@ fn insert_lists(w: &mut Write, db: &Dbs, id: u64, row: &ListsRow) -> Result<(), 
 
 fn insert_todos(w: &mut Write, db: &Dbs, id: u64, row: &TodosRow) -> Result<(), RtError> {
     w.put_row(&db.todos, id, row)?;
-    w.index_put(&db.todos_by_list, &todos_by_list_key(row), id, &[])
+    w.index_put(
+        &db.todos_by_list,
+        &todos_by_list_key(row),
+        id,
+        &todos_by_list_value(row),
+    )
+}
+
+/// The entry value of `by_list` with `include(title, priority, due)`: the
+/// format byte, then the fields in postcard (`spec/storage.md`, section
+/// 4.1), as a row of these three fields is stored.
+pub fn todos_by_list_value(row: &TodosRow) -> Vec<u8> {
+    mesa_codec::row::encode_row(&(&row.title, row.priority, row.due))
 }
 
 /// Replaces a row of `todos`. An index entry moves only if its fields
@@ -186,8 +203,9 @@ fn update_todos(
     let (old_key, new_key) = (todos_by_list_key(old), todos_by_list_key(new));
     if old_key != new_key {
         w.index_remove(&db.todos_by_list, &old_key, id)?;
-        w.index_put(&db.todos_by_list, &new_key, id, &[])?;
     }
+    // Moved or not, the entry carries the new `include` values.
+    w.index_put(&db.todos_by_list, &new_key, id, &todos_by_list_value(new))?;
     w.put_row(&db.todos, id, new)
 }
 

@@ -2,7 +2,7 @@
   "api_version": 1,
   "protocol_version": 1,
   "project": "todo",
-  "schema_digest": "b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82",
+  "schema_digest": "b8852286e0085cb44dcaf1cdbd1a2bb79039cb2ceb663affd3faac2e5c2b26bb",
   "tables": [
     "lists",
     "todos"

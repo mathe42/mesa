@@ -110,7 +110,11 @@
               "created"
             ],
             "unique": false,
-            "include": []
+            "include": [
+              "title",
+              "priority",
+              "due"
+            ]
           }
         ]
       }

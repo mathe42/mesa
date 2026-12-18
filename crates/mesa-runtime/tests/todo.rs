@@ -187,7 +187,12 @@ impl Both {
 
         let mut expected: Vec<(Vec<u8>, Vec<u8>)> = todos
             .iter()
-            .map(|(id, row)| (todos_by_list_key(row).id(*id).into_bytes(), Vec::new()))
+            .map(|(id, row)| {
+                (
+                    todos_by_list_key(row).id(*id).into_bytes(),
+                    todos_by_list_value(row),
+                )
+            })
             .collect();
         expected.sort();
         assert_eq!(by_list, expected, "i/todos/by_list");

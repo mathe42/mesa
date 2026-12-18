@@ -58,7 +58,7 @@ hat die kanonische Form
 {"enums":[{"name":"Color","variants":["red","green"]}],"tables":[{"name":"items","key":"id","fields":[{"name":"id","ty":"Id<items>","ref":null},{"name":"name","ty":"str[..20]","ref":null},{"name":"color","ty":"Color?","ref":null}],"indexes":[{"name":"by_name","fields":["name"],"unique":true}]}]}
 ```
 
-und die Prüfsumme `313934a6efb49fae9d6f42ea4ec1911d189e18d27c25186d752ead11eff30824`. Die TODO-App hat `b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82`. Beide Werte prüfen die Tests in `crates/mesa-ir/src/digest/tests.rs`.
+und die Prüfsumme `313934a6efb49fae9d6f42ea4ec1911d189e18d27c25186d752ead11eff30824`. Die TODO-App hat seit `include(title, priority, due)` an `todos.by_list` (O3) `b8852286e0085cb44dcaf1cdbd1a2bb79039cb2ceb663affd3faac2e5c2b26bb`, ohne `include` wie in Formatversion 1 `b33f718aa2ef1801e44f608e678cdfb09fb967fc5150a99b14d9eadc8d8b5c82`. Beide Werte prüfen die Tests in `crates/mesa-ir/src/digest/tests.rs`.
 
 ## 4. Zeilen
 

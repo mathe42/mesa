@@ -17,7 +17,7 @@ table todos {
   priority: Priority
   due:      timestamp?
   created:  timestamp
-  index by_list(list_id, done, created)
+  index by_list(list_id, done, created) include(title, priority, due)
 }
 
 record ListRow {

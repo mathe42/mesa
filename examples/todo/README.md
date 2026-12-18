@@ -29,6 +29,12 @@ Terminal 1, der Server:
 ../../target/debug/todo-server --map-size 64MiB
 ```
 
+**Daten aus der Zeit vor O3.** Seit O3 speichert Mesa in Formatversion 2 (`include` an `todos.by_list`, ADR 0020). Ein älteres `./data` weist der Server mit Formatversion 1 ab. Bei gestopptem Server stellt es dieser Befehl um, nach einer Kopie des Verzeichnisses:
+
+```
+../../target/debug/todo-server --map-size 64MiB --migrate
+```
+
 Terminal 2, die Kommandozeile:
 
 ```

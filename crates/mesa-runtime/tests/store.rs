@@ -132,7 +132,9 @@ fn format_version_1_needs_the_migration() {
     let dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new(0);
     drop(open(dir.path(), &clock));
+    // As a store of format version 1 looks: its digest has no `include`.
     tamper(dir.path(), b"format", &1u32.to_be_bytes());
+    tamper(dir.path(), b"schema", &SCHEMA_DIGEST_FORMAT1);
     let err = Store::open(dir.path(), MAP_SIZE, &SPEC, clock.clone(), IdKeys::Random)
         .err()
         .expect("refused");

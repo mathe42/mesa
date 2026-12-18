@@ -13,8 +13,8 @@ Query open_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2, todo.mesa:43:1
     Project TodoRow {id, title, done, priority, due, created}
       IndexScan todos.by_list prefix(list_id = $list, done = false)
 Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1
-  PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
-  FetchRow    table=todos
+  IndexOnly   index=todos.by_list  key=[id($list), bool(false)]
+  Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]
   Project     TodoRow [id, title, done, priority, due, created]
   Take        500
 
@@ -23,8 +23,8 @@ Query done_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2, todo.mesa:49:1
     Project TodoRow {id, title, done, priority, due, created}
       IndexScan todos.by_list prefix(list_id = $list, done = true)
 Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:49:1
-  PrefixScan  index=todos.by_list  key=[id($list), bool(true)]
-  FetchRow    table=todos
+  IndexOnly   index=todos.by_list  key=[id($list), bool(true)]
+  Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]
   Project     TodoRow [id, title, done, priority, due, created]
   Take        100
 
@@ -94,7 +94,7 @@ Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v2, todo.mesa:87:1
   Fetch       table=todos  key=$todo  else Abort(NotFound)
   Update      table=todos  key=$todo
     Set         {title = $title}
-    PutRow      table=todos  reindex=[]
+    PutRow      table=todos  reindex=[]  rewrite=[by_list]
 
 Txn delete_todo(todo: Id<todos>)  // L-IR v2, todo.mesa:93:1
   Get todos $todo else Abort(NotFound)

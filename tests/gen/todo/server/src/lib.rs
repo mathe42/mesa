@@ -18,8 +18,8 @@ pub use mesa_runtime::ServerConfig;
 /// SHA-256 of the canonical schema (`spec/storage.md`); a store
 /// with another digest is refused at start.
 pub const SCHEMA_DIGEST: [u8; 32] = [
-    179, 63, 113, 138, 162, 239, 24, 1, 228, 79, 96, 142, 103, 140, 223, 176, 159, 185,
-    103, 252, 81, 80, 169, 155, 20, 217, 234, 220, 141, 139, 92, 130,
+    184, 133, 34, 134, 224, 8, 92, 180, 77, 202, 241, 205, 189, 26, 43, 183, 144, 57,
+    203, 44, 235, 102, 58, 255, 211, 250, 172, 46, 92, 43, 38, 187,
 ];
 
 /// The digest of the schema without `include`: what a store of
@@ -311,9 +311,64 @@ pub fn lists_by_title_value(_row: &ListsRow) -> Vec<u8> {
     Vec::new()
 }
 
-/// The entry value of `todos.by_list`: empty, it has no `include`.
-pub fn todos_by_list_value(_row: &TodosRow) -> Vec<u8> {
-    Vec::new()
+/// The entry value of `todos.by_list`: format byte `01`, then `include(title, priority, due)`
+/// (`spec/storage.md`, section 4.1).
+pub fn todos_by_list_value(row: &TodosRow) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32);
+    let out = &mut out;
+    out.push(1);
+    wire::put_str(out, &row.title);
+    wire::put_u32(out, *&row.priority as u32);
+    match &row.due {
+        Some(x) => {
+            out.push(1);
+            wire::put_i64(out, *x);
+        }
+
+        None => out.push(0),
+    }
+
+    std::mem::take(out)
+}
+
+/// Checks an entry value of `todos.by_list` and returns where its fields start
+/// in the bytes, and where the last one ends.
+pub fn todos_by_list_include(bytes: &[u8]) -> Option<[usize; 4]> {
+    let mut at = [0usize; 4];
+    mesa_runtime::wire_row(
+        bytes,
+        |r| {
+            at[0] = r.pos();
+            r.str()?;
+            at[1] = r.pos();
+            r.variant(3)?;
+            at[2] = r.pos();
+            if r.option()? {
+                r.i64()?;
+            }
+
+            at[3] = r.pos();
+            Some(())
+        },
+    )?;
+    Some(at.map(|p| p + 1))
+}
+
+/// The `include` fields of an entry value of `todos.by_list`.
+pub fn todos_by_list_read(bytes: &[u8]) -> Option<(String, Priority, Option<i64>)> {
+    mesa_runtime::wire_row(
+        bytes,
+        |r| Some((
+            String::from(r.str()?),
+            match r.variant(3)? {
+                0 => Priority::Low,
+                1 => Priority::Normal,
+                2 => Priority::High,
+                _ => return None,
+            },
+            if r.option()? { Some(r.i64()?) } else { None },
+        )),
+    )
 }
 
 fn insert_lists(
@@ -345,7 +400,12 @@ fn insert_todos(
     row: &TodosRow,
 ) -> Result<(), RtError> {
     w.put_row(&db.todos, id, row)?;
-    w.index_put(&db.todos_by_list, &todos_by_list_key(id, row), id, &[])?;
+    w.index_put(
+        &db.todos_by_list,
+        &todos_by_list_key(id, row),
+        id,
+        &todos_by_list_value(row),
+    )?;
     Ok(())
 }
 
@@ -363,7 +423,33 @@ fn delete_todos(
 /// The migration from format version 1 (`spec/storage.md`, section
 /// 8): checks that every row has its entry in each index with
 /// `include` and none is left over, and writes the entry values.
-pub fn migrate_values(_db: &Dbs, _w: &mut Write<'_>) -> Result<(), RtError> {
+pub fn migrate_values(db: &Dbs, w: &mut Write<'_>) -> Result<(), RtError> {
+    {
+        let rows = mesa_runtime::table_rows::<TodosRow>(w.reader(), &db.todos)?;
+        for (id, row) in &rows {
+            let key = todos_by_list_key(*id, row);
+            if !w.index_has(&db.todos_by_list, &key, *id)? {
+                return Err(
+                    RtError::Corrupt(
+                        String::from(
+                            "eine Zeile von `todos` hat keinen Eintrag in `by_list`",
+                        ),
+                    ),
+                );
+            }
+
+            w.index_put(&db.todos_by_list, &key, *id, &todos_by_list_value(row))?;
+        }
+
+        if w.index_len(&db.todos_by_list)? != rows.len() {
+            return Err(
+                RtError::Corrupt(
+                    String::from("`todos.by_list` hat Einträge ohne Zeile"),
+                ),
+            );
+        }
+    }
+
     Ok(())
 }
 
@@ -499,8 +585,8 @@ impl Wire for OpenTodosArgs {
 ///
 /// ```text
 /// Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1
-///   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
-///   FetchRow    table=todos
+///   IndexOnly   index=todos.by_list  key=[id($list), bool(false)]
+///   Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]
 ///   Project     TodoRow [id, title, done, priority, due, created]
 ///   Take        500
 /// ```
@@ -509,44 +595,61 @@ pub fn open_todos(
     db: &Dbs,
     a: &OpenTodosArgs,
 ) -> Result<Rows<TodoRow>, RtError> {
-    prefix_scan(
+    mesa_runtime::prefix_scan_entries(
         txn,
         &db.todos_by_list,
-        &db.todos,
         &KeyBuf::new().id(a.list).bool(false),
         500,
-        |_id, _row: &TodosRow| true,
-        |id, row: TodosRow| TodoRow {
-            id,
-            title: row.title,
-            done: row.done,
-            priority: row.priority,
-            due: row.due,
-            created: row.created,
+        |id, key, inc| {
+            let mut k = mesa_runtime::KeyReader::new(key);
+            k.u64()?;
+            let k1 = k.bool()?;
+            let k2 = k.i64()?;
+            let inc = todos_by_list_read(inc)
+                .ok_or_else(|| RtError::Corrupt(
+                    String::from("ein Eintrag von `todos.by_list` ist ungültig"),
+                ))?;
+            Ok(TodoRow {
+                id,
+                title: inc.0,
+                done: k1,
+                priority: inc.1,
+                due: inc.2,
+                created: k2,
+            })
         },
     )
 }
 
-/// `open_todos` as bytes: the record fields are copied from the stored row
-/// (ADR 0018). The result is the same as [`open_todos`], encoded.
+/// `open_todos` as bytes: the record fields are copied from the index entries
+/// (ADR 0020). The result is the same as [`open_todos`], encoded.
 pub fn open_todos_into(
     txn: &RoTxn,
     db: &Dbs,
     a: &OpenTodosArgs,
     out: &mut Vec<u8>,
 ) -> Result<u16, RtError> {
-    let truncated = prefix_scan_into(
+    let truncated = mesa_runtime::prefix_scan_entries_into(
         txn,
         &db.todos_by_list,
-        &db.todos,
         &KeyBuf::new().id(a.list).bool(false),
         500,
         out,
-        |id, row, out| {
-            let at = todos_fields(row).ok_or_else(|| row_error::<TodosRow>(row))?;
+        |id, key, inc, out| {
+            let mut k = mesa_runtime::KeyReader::new(key);
+            k.u64()?;
+            let k1 = k.bool()?;
+            let k2 = k.i64()?;
+            let at = todos_by_list_include(inc)
+                .ok_or_else(|| RtError::Corrupt(
+                    String::from("ein Eintrag von `todos.by_list` ist ungültig"),
+                ))?;
             if let Some(out) = out {
                 wire::put_u64(out, id);
-                out.extend_from_slice(&row[at[1]..at[6]]);
+                out.extend_from_slice(&inc[at[0]..at[1]]);
+                wire::put_bool(out, k1);
+                out.extend_from_slice(&inc[at[1]..at[3]]);
+                wire::put_i64(out, k2);
             }
 
             Ok(())
@@ -585,8 +688,8 @@ impl Wire for DoneTodosArgs {
 ///
 /// ```text
 /// Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:49:1
-///   PrefixScan  index=todos.by_list  key=[id($list), bool(true)]
-///   FetchRow    table=todos
+///   IndexOnly   index=todos.by_list  key=[id($list), bool(true)]
+///   Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]
 ///   Project     TodoRow [id, title, done, priority, due, created]
 ///   Take        100
 /// ```
@@ -595,44 +698,61 @@ pub fn done_todos(
     db: &Dbs,
     a: &DoneTodosArgs,
 ) -> Result<Rows<TodoRow>, RtError> {
-    prefix_scan(
+    mesa_runtime::prefix_scan_entries(
         txn,
         &db.todos_by_list,
-        &db.todos,
         &KeyBuf::new().id(a.list).bool(true),
         100,
-        |_id, _row: &TodosRow| true,
-        |id, row: TodosRow| TodoRow {
-            id,
-            title: row.title,
-            done: row.done,
-            priority: row.priority,
-            due: row.due,
-            created: row.created,
+        |id, key, inc| {
+            let mut k = mesa_runtime::KeyReader::new(key);
+            k.u64()?;
+            let k1 = k.bool()?;
+            let k2 = k.i64()?;
+            let inc = todos_by_list_read(inc)
+                .ok_or_else(|| RtError::Corrupt(
+                    String::from("ein Eintrag von `todos.by_list` ist ungültig"),
+                ))?;
+            Ok(TodoRow {
+                id,
+                title: inc.0,
+                done: k1,
+                priority: inc.1,
+                due: inc.2,
+                created: k2,
+            })
         },
     )
 }
 
-/// `done_todos` as bytes: the record fields are copied from the stored row
-/// (ADR 0018). The result is the same as [`done_todos`], encoded.
+/// `done_todos` as bytes: the record fields are copied from the index entries
+/// (ADR 0020). The result is the same as [`done_todos`], encoded.
 pub fn done_todos_into(
     txn: &RoTxn,
     db: &Dbs,
     a: &DoneTodosArgs,
     out: &mut Vec<u8>,
 ) -> Result<u16, RtError> {
-    let truncated = prefix_scan_into(
+    let truncated = mesa_runtime::prefix_scan_entries_into(
         txn,
         &db.todos_by_list,
-        &db.todos,
         &KeyBuf::new().id(a.list).bool(true),
         100,
         out,
-        |id, row, out| {
-            let at = todos_fields(row).ok_or_else(|| row_error::<TodosRow>(row))?;
+        |id, key, inc, out| {
+            let mut k = mesa_runtime::KeyReader::new(key);
+            k.u64()?;
+            let k1 = k.bool()?;
+            let k2 = k.i64()?;
+            let at = todos_by_list_include(inc)
+                .ok_or_else(|| RtError::Corrupt(
+                    String::from("ein Eintrag von `todos.by_list` ist ungültig"),
+                ))?;
             if let Some(out) = out {
                 wire::put_u64(out, id);
-                out.extend_from_slice(&row[at[1]..at[6]]);
+                out.extend_from_slice(&inc[at[0]..at[1]]);
+                wire::put_bool(out, k1);
+                out.extend_from_slice(&inc[at[1]..at[3]]);
+                wire::put_i64(out, k2);
             }
 
             Ok(())
@@ -1082,7 +1202,9 @@ pub fn set_done(
         );
         if old_key != new_key {
             w.index_remove(&db.todos_by_list, &old_key, id)?;
-            w.index_put(&db.todos_by_list, &new_key, id, &[])?;
+            w.index_put(&db.todos_by_list, &new_key, id, &todos_by_list_value(&row))?;
+        } else {
+            w.index_put(&db.todos_by_list, &new_key, id, &todos_by_list_value(&row))?;
         }
 
         w.put_row(&db.todos, id, &row)?;
@@ -1158,7 +1280,7 @@ impl AbortCode for RenameTodoAbort {
 ///   Fetch       table=todos  key=$todo  else Abort(NotFound)
 ///   Update      table=todos  key=$todo
 ///     Set         {title = $title}
-///     PutRow      table=todos  reindex=[]
+///     PutRow      table=todos  reindex=[]  rewrite=[by_list]
 /// ```
 pub fn rename_todo(
     w: &mut Write<'_>,
@@ -1182,6 +1304,12 @@ pub fn rename_todo(
             ))?;
         let mut row = old.clone();
         row.title = a.title.clone();
+        w.index_put(
+            &db.todos_by_list,
+            &todos_by_list_key(id, &row),
+            id,
+            &todos_by_list_value(&row),
+        )?;
         w.put_row(&db.todos, id, &row)?;
     }
 
