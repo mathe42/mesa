@@ -70,6 +70,35 @@ proptest! {
         prop_assert_eq!(RequestHeader::decode(&b), Err(HeaderError::Session(session)));
     }
 
+    /// A frame written in place has the bytes of `to_frame`, also behind
+    /// other bytes in the buffer.
+    #[test]
+    fn response_written_in_place(status in 0u8..3, flags: u16, code: u32, payload: Vec<u8>, before: Vec<u8>) {
+        let r = Response { status: Status::from_byte(status).unwrap(), flags, code, payload };
+        let mut out = before.clone();
+        let f = ResponseFrame::begin(&mut out);
+        out.extend_from_slice(&r.payload);
+        f.finish(&mut out, r.status, r.flags, r.code);
+        prop_assert_eq!(&out[..before.len()], &before[..]);
+        prop_assert_eq!(&out[before.len()..], &r.to_frame()[..]);
+        let mut again = before.clone();
+        r.write_frame(&mut again);
+        prop_assert_eq!(again, out);
+    }
+
+    #[test]
+    fn request_written_in_place(method: u32, id: [u8; 16], payload: Vec<u8>) {
+        let mut out = Vec::new();
+        let f = RequestFrame::begin(&mut out);
+        out.extend_from_slice(&payload);
+        f.finish(&mut out, method, RequestId(id)).unwrap();
+        let mut expected = RequestHeader { method, request_id: RequestId(id), len: payload.len() as u32 }
+            .encode()
+            .to_vec();
+        expected.extend_from_slice(&payload);
+        prop_assert_eq!(out, expected);
+    }
+
     #[test]
     fn response_round_trip(status in 0u8..3, flags: u16, code: u32, payload: Vec<u8>) {
         let r = Response { status: Status::from_byte(status).unwrap(), flags, code, payload };

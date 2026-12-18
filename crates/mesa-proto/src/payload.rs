@@ -11,6 +11,14 @@ pub fn encode<T: Serialize>(value: &T) -> Vec<u8> {
     postcard::to_allocvec(value).expect("payloads consist of plain values that postcard encodes")
 }
 
+/// Appends the postcard encoding of a value to `out`: the same bytes as
+/// [`encode`], without a buffer of its own.
+pub fn encode_into<T: Serialize>(value: &T, out: &mut Vec<u8>) {
+    let buf = std::mem::take(out);
+    *out = postcard::to_extend(value, buf)
+        .expect("payloads consist of plain values that postcard encodes");
+}
+
 /// Decodes a payload. Bytes left after the value are an error, so that
 /// every accepted payload is exactly one value.
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
@@ -43,6 +51,15 @@ mod tests {
         );
         let back: (u64, String, u32, Option<i64>) = decode(&bytes).unwrap();
         assert_eq!(back, (300, "Milch".to_string(), 2, None));
+    }
+
+    #[test]
+    fn encode_into_appends_the_same_bytes() {
+        let value = (300u64, "Milch", 2u32, None::<i64>);
+        let mut out = vec![9, 9];
+        encode_into(&value, &mut out);
+        assert_eq!(out[..2], [9, 9]);
+        assert_eq!(out[2..], encode(&value)[..]);
     }
 
     #[test]

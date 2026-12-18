@@ -8,6 +8,7 @@
 //! - [`frame`]: request and response headers, status and error codes;
 //! - [`ids`]: method IDs and abort codes;
 //! - [`payload`]: postcard payloads and the fingerprint of parameters;
+//! - [`stream`]: waiting on a byte stream, spin first, then block;
 //! - `api` (feature `api`): the model of `api.json`.
 
 #[cfg(any(feature = "api", test))]
@@ -15,3 +16,4 @@ pub mod api;
 pub mod frame;
 pub mod ids;
 pub mod payload;
+pub mod stream;

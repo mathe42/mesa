@@ -409,9 +409,14 @@ impl Response {
     /// Header and payload as one frame.
     pub fn to_frame(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(RESPONSE_HEADER_LEN + self.payload.len());
+        self.write_frame(&mut out);
+        out
+    }
+
+    /// Appends header and payload as one frame to `out`.
+    pub fn write_frame(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.header().encode());
         out.extend_from_slice(&self.payload);
-        out
     }
 
     /// Status, reserved byte, flags, code and payload: the stored form of a
@@ -437,6 +442,64 @@ impl Response {
             code: u32::from_be_bytes(b[4..8].try_into().ok()?),
             payload: b[8..].to_vec(),
         })
+    }
+}
+
+/// A response frame written in place: [`ResponseFrame::begin`] reserves
+/// the header in a buffer, the caller appends the payload, and
+/// [`ResponseFrame::finish`] fills in the header with the length of what
+/// was appended. The bytes are the same as [`Response::to_frame`].
+#[derive(Clone, Copy, Debug)]
+pub struct ResponseFrame {
+    start: usize,
+}
+
+impl ResponseFrame {
+    /// Reserves the header at the end of `out`.
+    pub fn begin(out: &mut Vec<u8>) -> ResponseFrame {
+        let start = out.len();
+        out.resize(start + RESPONSE_HEADER_LEN, 0);
+        ResponseFrame { start }
+    }
+
+    /// Writes the header; the payload is everything after it in `out`.
+    pub fn finish(self, out: &mut [u8], status: Status, flags: u16, code: u32) {
+        let body = self.start + RESPONSE_HEADER_LEN;
+        let header = ResponseHeader {
+            status,
+            flags,
+            code,
+            len: u32::try_from(out.len() - body).expect("responses stay below 4 GiB"),
+        };
+        out[self.start..body].copy_from_slice(&header.encode());
+    }
+}
+
+/// A request frame written in place, as [`ResponseFrame`] for responses.
+#[derive(Clone, Copy, Debug)]
+pub struct RequestFrame {
+    start: usize,
+}
+
+impl RequestFrame {
+    /// Reserves the header at the end of `out`.
+    pub fn begin(out: &mut Vec<u8>) -> RequestFrame {
+        let start = out.len();
+        out.resize(start + REQUEST_HEADER_LEN, 0);
+        RequestFrame { start }
+    }
+
+    /// Writes the header; the payload is everything after it in `out`.
+    /// `None` if the payload does not fit the 4-byte length.
+    pub fn finish(self, out: &mut [u8], method: u32, request_id: RequestId) -> Option<()> {
+        let body = self.start + REQUEST_HEADER_LEN;
+        let header = RequestHeader {
+            method,
+            request_id,
+            len: u32::try_from(out.len() - body).ok()?,
+        };
+        out[self.start..body].copy_from_slice(&header.encode());
+        Some(())
     }
 }
 
