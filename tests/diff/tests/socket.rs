@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 use mesa_clock::ManualClock;
 use mesa_diff::{Run, create_store, repo_root, step};
 use mesa_proto::frame::{ErrorCode, RESPONSE_HEADER_LEN, RequestHeader, ResponseHeader, Status};
+use mesa_runtime::DEFAULT_SPIN;
 use proptest::prelude::*;
-use todo_client::{Priority, RequestId, TodoClient};
+use todo_client::{Priority, RequestId, SocketExchange, TodoClient};
 
 const TIME: i64 = 1_700_000_000_000_000;
 
@@ -103,10 +104,13 @@ proptest! {
     fn over_the_socket_matches_the_reference(
         steps in prop::collection::vec(step(false), 1..60),
         server_spins: bool,
+        client_spins: bool,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let (_server, socket) = fixed_clock_server(dir.path(), server_spins);
-        let mut run = Run::new(TodoClient::connect(&socket), ManualClock::new(TIME));
+        let spin = if client_spins { DEFAULT_SPIN } else { Duration::ZERO };
+        let client = TodoClient::with_exchange(SocketExchange::with_spin(&socket, spin));
+        let mut run = Run::new(client, ManualClock::new(TIME));
         for s in &steps {
             run.step(s);
         }

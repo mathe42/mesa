@@ -3,8 +3,11 @@
 
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use mesa_client::{Aborts, Client, Error, Exchange, NoAbort, RequestId, Rows, SocketExchange};
+use mesa_client::{
+    Aborts, Client, DEFAULT_SPIN, Error, Exchange, NoAbort, RequestId, Rows, SocketExchange,
+};
 use mesa_proto::frame::{ErrorCode, FLAG_TRUNCATED, REQUEST_HEADER_LEN, RequestHeader, Response};
 use mesa_proto::ids::abort_code;
 use mesa_proto::payload;
@@ -148,6 +151,8 @@ use uds_windows::UnixListener;
 
 /// A server that answers each request with `Ok(Some(len of payload))` and refuses
 /// a method ID of 0 with `BadHeader`, then closes, as the real one does.
+/// Method [`BIG`] answers 20 000 bytes, method [`SLOW`] writes its answer
+/// in pieces with pauses, longer than the spin budget of the client.
 fn serve(listener: UnixListener) {
     for conn in listener.incoming() {
         let mut conn = conn.unwrap();
@@ -165,21 +170,51 @@ fn serve(listener: UnixListener) {
                     conn.write_all(&r.to_frame()).unwrap();
                     return;
                 }
-                let r = Response::ok(payload::encode(&Some(p.len() as u64)), 0);
-                conn.write_all(&r.to_frame()).unwrap();
+                let frame = match h.method {
+                    BIG => Response::ok(payload::encode(&Some(vec![7u8; 20_000])), 0),
+                    _ => Response::ok(payload::encode(&Some(p.len() as u64)), 0),
+                }
+                .to_frame();
+                if h.method == SLOW {
+                    for piece in frame.chunks(5) {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        conn.write_all(piece).unwrap();
+                        conn.flush().unwrap();
+                    }
+                } else {
+                    conn.write_all(&frame).unwrap();
+                }
             }
         });
     }
 }
 
+const BIG: u32 = 0xb1b1_b1b1;
+const SLOW: u32 = 0x5105_5105;
+
 #[test]
-fn over_a_socket_with_reconnect_after_refusal() {
+fn over_a_socket_spinning() {
+    over_a_socket_with_reconnect_after_refusal(DEFAULT_SPIN);
+}
+
+#[test]
+fn over_a_socket_blocking() {
+    over_a_socket_with_reconnect_after_refusal(Duration::ZERO);
+}
+
+fn over_a_socket_with_reconnect_after_refusal(spin: Duration) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("c.sock");
     let listener = UnixListener::bind(&path).unwrap();
     std::thread::spawn(move || serve(listener));
 
-    let c = Client::connect(&path);
+    let c = Client::new(SocketExchange::with_spin(&path, spin));
+    // Larger than the read buffer of the connection, and in pieces with
+    // pauses longer than the spin budget.
+    let big: Option<Vec<u8>> = c.query_one(BIG, &()).unwrap();
+    assert_eq!(big, Some(vec![7u8; 20_000]));
+    let n: Option<u64> = c.query_one(SLOW, &("ab",)).unwrap();
+    assert_eq!(n, Some(3));
     let n: Option<u64> = c.query_one(OPEN, &("abc",)).unwrap();
     assert_eq!(n, Some(4));
     let r = c.query_one::<_, u64>(0, &());

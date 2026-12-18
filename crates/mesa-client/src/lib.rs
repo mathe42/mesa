@@ -8,17 +8,21 @@
 //! frame into a response frame, such as a server in the same process.
 
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use mesa_proto::frame::{
-    FLAG_TRUNCATED, RESPONSE_HEADER_LEN, RequestHeader, Response, ResponseHeader, Status,
+    FLAG_TRUNCATED, RESPONSE_HEADER_LEN, RequestFrame, ResponseHeader, Status,
 };
+use mesa_proto::stream::Waiting;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use mesa_proto::frame::{ErrorCode, RequestId};
+/// The default spin before the client blocks on the socket (ADR 0017).
+pub use mesa_proto::stream::DEFAULT_SPIN;
 
 /// The largest response payload the client accepts: 16 MiB.
 pub const MAX_RESPONSE: u32 = 16 << 20;
@@ -38,26 +42,81 @@ use uds_windows::UnixStream;
 
 /// A connection over a Unix socket, opened on first use and opened again
 /// after an error. One call at a time; the lock serialises them.
+///
+/// Before a read or write blocks, the client spins for a short budget
+/// ([`DEFAULT_SPIN`] unless set with [`SocketExchange::with_spin`]; zero
+/// never spins). The response is read into a buffer kept with the
+/// connection, usually with one system call (ADR 0017).
 pub struct SocketExchange {
     path: PathBuf,
-    conn: Mutex<Option<UnixStream>>,
+    waiting: Waiting,
+    conn: Mutex<Option<Conn>>,
+}
+
+/// An open connection and its read buffer.
+struct Conn {
+    stream: UnixStream,
+    buf: Vec<u8>,
+}
+
+/// The size of the read buffer a connection keeps.
+const BUFFER: usize = 8 << 10;
+
+fn switch(s: &UnixStream, nonblocking: bool) -> io::Result<()> {
+    s.set_nonblocking(nonblocking)
 }
 
 impl SocketExchange {
-    /// Does not connect yet: the first call does.
+    /// Does not connect yet: the first call does. Spins for
+    /// [`DEFAULT_SPIN`] before blocking.
     pub fn new(path: impl AsRef<Path>) -> SocketExchange {
+        SocketExchange::with_spin(path, DEFAULT_SPIN)
+    }
+
+    /// Like [`SocketExchange::new`], with another spin budget; zero never
+    /// spins.
+    pub fn with_spin(path: impl AsRef<Path>, spin: Duration) -> SocketExchange {
         SocketExchange {
             path: path.as_ref().to_path_buf(),
+            waiting: Waiting::new(spin),
             conn: Mutex::new(None),
         }
     }
 
-    fn round_trip(conn: &mut UnixStream, request: &[u8]) -> io::Result<(Vec<u8>, bool)> {
-        conn.write_all(request)?;
-        conn.flush()?;
-        let mut head = [0u8; RESPONSE_HEADER_LEN];
-        conn.read_exact(&mut head)?;
-        let header = ResponseHeader::decode(&head)
+    fn connect(&self) -> io::Result<Conn> {
+        let stream = UnixStream::connect(&self.path)?;
+        self.waiting.prepare(&stream, switch)?;
+        Ok(Conn {
+            stream,
+            buf: vec![0; BUFFER],
+        })
+    }
+
+    /// Reads until `need` bytes of the response are in the buffer.
+    fn fill(&self, conn: &mut Conn, filled: &mut usize, need: usize) -> io::Result<()> {
+        if conn.buf.len() < need {
+            conn.buf.resize(need, 0);
+        }
+        while *filled < need {
+            let n = self
+                .waiting
+                .read(&mut conn.stream, &mut conn.buf[*filled..], switch)?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            *filled += n;
+        }
+        Ok(())
+    }
+
+    fn round_trip(&self, conn: &mut Conn, request: &[u8]) -> io::Result<(Vec<u8>, bool)> {
+        self.waiting.write_all(&mut conn.stream, request, switch)?;
+        let mut filled = 0;
+        self.fill(conn, &mut filled, RESPONSE_HEADER_LEN)?;
+        let head: &[u8; RESPONSE_HEADER_LEN] = conn.buf[..RESPONSE_HEADER_LEN]
+            .try_into()
+            .expect("a whole header");
+        let header = ResponseHeader::decode(head)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         if header.len > MAX_RESPONSE {
             return Err(io::Error::new(
@@ -68,9 +127,19 @@ impl SocketExchange {
                 ),
             ));
         }
-        let mut frame = head.to_vec();
-        frame.resize(RESPONSE_HEADER_LEN + header.len as usize, 0);
-        conn.read_exact(&mut frame[RESPONSE_HEADER_LEN..])?;
+        let total = RESPONSE_HEADER_LEN + header.len as usize;
+        self.fill(conn, &mut filled, total)?;
+        if filled > total {
+            // One call at a time: nothing may follow the response.
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "der Server schickte mehr als eine Antwort",
+            ));
+        }
+        let frame = conn.buf[..total].to_vec();
+        if conn.buf.len() > BUFFER {
+            conn.buf = vec![0; BUFFER];
+        }
         let finished = header.status == Status::Error
             && matches!(
                 ErrorCode::from_code(header.code),
@@ -85,9 +154,9 @@ impl Exchange for SocketExchange {
         let mut guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let conn = match guard.as_mut() {
             Some(conn) => conn,
-            None => guard.insert(UnixStream::connect(&self.path)?),
+            None => guard.insert(self.connect()?),
         };
-        match Self::round_trip(conn, request) {
+        match self.round_trip(conn, request) {
             Ok((frame, finished)) => {
                 if finished {
                     *guard = None;
@@ -201,34 +270,32 @@ impl<E: Exchange> Client<E> {
         Client { exchange }
     }
 
-    /// One call: the response, or the protocol error it carries.
-    fn call<A: Aborts, P: Serialize>(
+    /// One call: `decode` gets the `Ok` response; aborts and protocol
+    /// errors become errors. The request is built in one buffer, and the
+    /// response is decoded where it was read, without copying the payload.
+    fn call<A: Aborts, P: Serialize, T>(
         &self,
         method: u32,
         request_id: RequestId,
         args: &P,
-    ) -> Result<Response, Error<A>> {
-        let payload = mesa_proto::payload::encode(args);
-        let len = u32::try_from(payload.len())
-            .map_err(|_| Error::BadResponse("die Anfrage ist zu groß".into()))?;
-        let mut frame = RequestHeader {
-            method,
-            request_id,
-            len,
-        }
-        .encode()
-        .to_vec();
-        frame.extend_from_slice(&payload);
+        decode: impl FnOnce(ResponseRef<'_>) -> Result<T, Error<A>>,
+    ) -> Result<T, Error<A>> {
+        let mut frame = Vec::with_capacity(64);
+        let header = RequestFrame::begin(&mut frame);
+        mesa_proto::payload::encode_into(args, &mut frame);
+        header
+            .finish(&mut frame, method, request_id)
+            .ok_or_else(|| Error::BadResponse("die Anfrage ist zu groß".into()))?;
         let bytes = self.exchange.exchange(&frame)?;
         let response = parse(&bytes).map_err(Error::BadResponse)?;
         match response.status {
-            Status::Ok => Ok(response),
+            Status::Ok => decode(response),
             Status::Abort => Err(abort(response.code)),
             Status::Error => Err(Error::Protocol {
                 code: ErrorCode::from_code(response.code).ok_or_else(|| {
                     Error::<A>::BadResponse(format!("unbekannter Fehlercode {}", response.code))
                 })?,
-                message: String::from_utf8_lossy(&response.payload).into_owned(),
+                message: String::from_utf8_lossy(response.payload).into_owned(),
             }),
         }
     }
@@ -239,8 +306,7 @@ impl<E: Exchange> Client<E> {
         method: u32,
         args: &P,
     ) -> Result<Option<T>, Error<NoAbort>> {
-        let r = self.call(method, RequestId::NONE, args)?;
-        decode(&r.payload)
+        self.call(method, RequestId::NONE, args, |r| decode(r.payload))
     }
 
     /// A query returning `Seq<T>`.
@@ -249,10 +315,11 @@ impl<E: Exchange> Client<E> {
         method: u32,
         args: &P,
     ) -> Result<Rows<T>, Error<NoAbort>> {
-        let r = self.call(method, RequestId::NONE, args)?;
-        Ok(Rows {
-            rows: decode(&r.payload)?,
-            truncated: r.flags & FLAG_TRUNCATED != 0,
+        self.call(method, RequestId::NONE, args, |r| {
+            Ok(Rows {
+                rows: decode(r.payload)?,
+                truncated: r.flags & FLAG_TRUNCATED != 0,
+            })
         })
     }
 
@@ -264,8 +331,7 @@ impl<E: Exchange> Client<E> {
         request_id: RequestId,
         args: &P,
     ) -> Result<T, Error<A>> {
-        let r = self.call(method, request_id, args)?;
-        decode(&r.payload)
+        self.call(method, request_id, args, |r| decode(r.payload))
     }
 }
 
@@ -280,7 +346,15 @@ fn decode<T: DeserializeOwned, A>(payload: &[u8]) -> Result<T, Error<A>> {
     mesa_proto::payload::decode(payload).map_err(Error::BadResponse)
 }
 
-fn parse(bytes: &[u8]) -> Result<Response, String> {
+/// A response frame, read in place.
+struct ResponseRef<'a> {
+    status: Status,
+    flags: u16,
+    code: u32,
+    payload: &'a [u8],
+}
+
+fn parse(bytes: &[u8]) -> Result<ResponseRef<'_>, String> {
     let head: &[u8; RESPONSE_HEADER_LEN] = bytes
         .get(..RESPONSE_HEADER_LEN)
         .and_then(|h| h.try_into().ok())
@@ -290,11 +364,11 @@ fn parse(bytes: &[u8]) -> Result<Response, String> {
     if payload.len() != header.len as usize {
         return Err("die Länge der Antwort stimmt nicht".into());
     }
-    Ok(Response {
+    Ok(ResponseRef {
         status: header.status,
         flags: header.flags,
         code: header.code,
-        payload: payload.to_vec(),
+        payload,
     })
 }
 
