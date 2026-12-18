@@ -1,14 +1,21 @@
 # Instructions per call of benches/instructions.sh (Valgrind, Linux, CI job
 # `instructions`). One line per series: `series<TAB>instructions_per_call`.
 # Changes only in commits of their own, with a reason and the approval of
-# the user (ADR 0017, E9). Values: CI run 50369341558 on 598f85e (after O3).
-direkt_get_todo	3573
-direkt_open_todos_klein	9754
-direkt_open_todos_gross	494564
-leer_im_prozess	1324
-im_prozess_get_todo	4849
-im_prozess_open_todos_klein	14975
-im_prozess_open_todos_gross	917890
-server_get_todo	3707
-server_open_todos_klein	9067
-server_open_todos_gross	403029
+# the user (ADR 0017, E9). Values: CI run 50400769573 on 3649a0b (after O2c).
+direkt_get_todo	3539
+direkt_open_todos_klein	9738
+direkt_open_todos_gross	492867
+leer_im_prozess	1328
+im_prozess_get_todo	4413
+im_prozess_open_todos_klein	13775
+im_prozess_open_todos_gross	882175
+server_get_todo	3545
+server_open_todos_klein	8915
+server_open_todos_gross	389324
+verbindung_get_todo	3027
+verbindung_open_todos_klein	8413
+verbindung_open_todos_gross	388561
+schreiben_add_todo	47676
+schreiben_set_done	51086
+schreiben_rename_todo	44189
+schreiben_delete_todo	43436
