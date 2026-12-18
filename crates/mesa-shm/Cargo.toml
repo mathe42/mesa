@@ -1,0 +1,28 @@
+[package]
+name = "mesa-shm"
+description = "Shared memory between a Mesa server and a client on the same machine: the mailbox of a connection and its segment (ADR 0022)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+
+# The model of the wake-up protocol, only with `--cfg loom` (ADR 0022, E2);
+# never part of a normal build.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+# Not the workspace lints: besides `mesa-lmdb` this is the only crate
+# allowed to use `unsafe` (ADR 0022, E1), and only in its module `os`.
+# Every block carries a `// SAFETY:` comment.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

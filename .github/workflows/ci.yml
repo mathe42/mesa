@@ -94,3 +94,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo +nightly test -p mesa-lmdb --features asan --target x86_64-unknown-linux-gnu
+
+  # mesa-shm (ADR 0022): the mailbox, its copies and the hostile writer
+  # under Miri; the wake-up protocol under loom, which explores every
+  # interleaving of a client and a server.
+  shm-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - run: cargo +nightly miri test -p mesa-shm --lib
+      - run: cargo test -p mesa-shm --test loom --release
+        env:
+          RUSTFLAGS: --cfg loom
