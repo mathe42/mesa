@@ -34,6 +34,44 @@ fn the_todo_server_is_generated() {
     assert!(files.main_rs.contains("\"./run/todo.sock\""));
 }
 
+/// A projection moves a column it takes once out of the owned row and
+/// clones one it takes more often (ADR 0017).
+#[test]
+fn projections_move_what_they_take_once() {
+    let (module, mut plans) = todo();
+    let files = server::generate(&module, &plans, &defaults()).unwrap();
+    assert!(
+        files.lib_rs.contains("title: row.title,"),
+        "{}",
+        files.lib_rs
+    );
+    assert!(!files.lib_rs.contains("row.title.clone()"));
+
+    let get = plans
+        .ops
+        .iter_mut()
+        .find_map(|p| match p {
+            pir::Plan::Query(q) if q.name == "get_todo" => Some(q),
+            _ => None,
+        })
+        .unwrap();
+    let mut again = get
+        .fields
+        .iter()
+        .find(|f| f.field == "title")
+        .unwrap()
+        .clone();
+    again.field = "copy".into();
+    get.fields.push(again);
+    let files = server::generate(&module, &plans, &defaults()).unwrap();
+    assert!(
+        files.lib_rs.contains("title: row.title.clone(),"),
+        "{}",
+        files.lib_rs
+    );
+    assert!(files.lib_rs.contains("copy: row.title.clone(),"));
+}
+
 #[test]
 fn sizes() {
     assert_eq!(parse_size("1GiB"), Some(1 << 30));

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use mesa_ir::lir::{self, Param, RetKind, Type};
+use mesa_ir::lir::{self, Expr, Param, RetKind, Type};
 use mesa_ir::pir::{self, Check, Plan, QueryPlan, Source, Step, Take, TxnPlan};
 use mesa_proto::ids;
 use proc_macro2::{Ident, Literal, TokenStream};
@@ -196,12 +196,22 @@ fn query(schema: &lir::Schema, q: &QueryPlan, args: &Ident) -> Result<TokenStrea
         reader: quote!(txn),
         may_fail,
     };
-    // The projection, over the owned row.
+    // The projection, over the owned row: a column taken once is moved
+    // out of the row, one taken more often is cloned.
     let map_scope = in_row(true);
+    let mut takes: HashMap<&str, usize> = HashMap::new();
+    for fe in &q.fields {
+        if let Expr::Col(c) = &fe.value {
+            *takes.entry(c.as_str()).or_default() += 1;
+        }
+    }
     let mut fields = Vec::new();
     for fe in &q.fields {
         let f = snake(&fe.field);
-        let v = map_scope.owned(&fe.value)?;
+        let v = match &fe.value {
+            Expr::Col(c) if takes[c.as_str()] == 1 => map_scope.moved(&fe.value)?,
+            _ => map_scope.owned(&fe.value)?,
+        };
         fields.push(field_init(&f, v));
     }
     let project = quote!(#rec { #(#fields),* });

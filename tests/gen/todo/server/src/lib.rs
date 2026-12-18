@@ -240,10 +240,7 @@ pub fn all_lists(
         &KeyBuf::new(),
         100,
         |_id, _row: &ListsRow| true,
-        |id, row: ListsRow| ListRow {
-            id,
-            title: row.title.clone(),
-        },
+        |id, row: ListsRow| ListRow { id, title: row.title },
     )
 }
 
@@ -282,7 +279,7 @@ pub fn open_todos(
         |_id, _row: &TodosRow| true,
         |id, row: TodosRow| TodoRow {
             id,
-            title: row.title.clone(),
+            title: row.title,
             done: row.done,
             priority: row.priority,
             due: row.due,
@@ -326,7 +323,7 @@ pub fn done_todos(
         |_id, _row: &TodosRow| true,
         |id, row: TodosRow| TodoRow {
             id,
-            title: row.title.clone(),
+            title: row.title,
             done: row.done,
             priority: row.priority,
             due: row.due,
@@ -371,7 +368,7 @@ pub fn urgent_todos(
         |_id, row: &TodosRow| row.priority == Priority::High,
         |id, row: TodosRow| TodoRow {
             id,
-            title: row.title.clone(),
+            title: row.title,
             done: row.done,
             priority: row.priority,
             due: row.due,
@@ -411,7 +408,7 @@ pub fn get_todo(
             Some(row) => {
                 Some(TodoRow {
                     id,
-                    title: row.title.clone(),
+                    title: row.title,
                     done: row.done,
                     priority: row.priority,
                     due: row.due,

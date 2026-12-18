@@ -180,6 +180,18 @@ impl Scope<'_> {
         }))
     }
 
+    /// A column of the owned current row as a value, moved out of the row
+    /// instead of cloned: only for a column that a projection takes once
+    /// (ADR 0017). Anything else as [`Scope::owned`].
+    pub fn moved(&self, e: &Expr) -> Result<TokenStream, CodegenError> {
+        if let Expr::Col(_) = e
+            && let Some(place) = self.place(e)?
+        {
+            return Ok(place);
+        }
+        self.owned(e)
+    }
+
     /// The expression as a value to store or return.
     pub fn owned(&self, e: &Expr) -> Result<TokenStream, CodegenError> {
         if let Some(place) = self.place(e)? {
