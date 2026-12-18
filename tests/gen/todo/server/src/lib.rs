@@ -138,16 +138,17 @@ impl StoredRow for ListsRow {
     }
 }
 
-/// Checks a stored row of `lists` as completely as decoding it would
-/// (ADR 0018) and returns where its fields start in the bytes, and
-/// where the last one ends.
+/// Checks the form of a stored row of `lists` as decoding it would, but
+/// not whether its strings are UTF-8 (ADR 0018; ADR 0020, E5), and
+/// returns where its fields start in the bytes, and where the last
+/// one ends.
 pub fn lists_fields(bytes: &[u8]) -> Option<[usize; 3]> {
     let mut at = [0usize; 3];
     mesa_runtime::wire_row(
         bytes,
         |r| {
             at[0] = r.pos();
-            r.str()?;
+            r.skip_str()?;
             at[1] = r.pos();
             r.i64()?;
             at[2] = r.pos();
@@ -198,9 +199,10 @@ impl StoredRow for TodosRow {
     }
 }
 
-/// Checks a stored row of `todos` as completely as decoding it would
-/// (ADR 0018) and returns where its fields start in the bytes, and
-/// where the last one ends.
+/// Checks the form of a stored row of `todos` as decoding it would, but
+/// not whether its strings are UTF-8 (ADR 0018; ADR 0020, E5), and
+/// returns where its fields start in the bytes, and where the last
+/// one ends.
 pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]> {
     let mut at = [0usize; 7];
     mesa_runtime::wire_row(
@@ -209,7 +211,7 @@ pub fn todos_fields(bytes: &[u8]) -> Option<[usize; 7]> {
             at[0] = r.pos();
             r.u64()?;
             at[1] = r.pos();
-            r.str()?;
+            r.skip_str()?;
             at[2] = r.pos();
             r.bool()?;
             at[3] = r.pos();
@@ -331,15 +333,16 @@ pub fn todos_by_list_value(row: &TodosRow) -> Vec<u8> {
     std::mem::take(out)
 }
 
-/// Checks an entry value of `todos.by_list` and returns where its fields start
-/// in the bytes, and where the last one ends.
+/// Checks the form of an entry value of `todos.by_list`, not whether its
+/// strings are UTF-8 (ADR 0020, E5), and returns where its fields
+/// start in the bytes, and where the last one ends.
 pub fn todos_by_list_include(bytes: &[u8]) -> Option<[usize; 4]> {
     let mut at = [0usize; 4];
     mesa_runtime::wire_row(
         bytes,
         |r| {
             at[0] = r.pos();
-            r.str()?;
+            r.skip_str()?;
             at[1] = r.pos();
             r.variant(3)?;
             at[2] = r.pos();

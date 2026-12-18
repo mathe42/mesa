@@ -42,13 +42,15 @@ pub(crate) fn read(e: &Enc) -> TokenStream {
     }
 }
 
-/// Statements that read and check a value of `e` without keeping it.
+/// Statements that read and check a value of `e` without keeping it: its
+/// form, but not whether a string is UTF-8. The server only copies what it
+/// skips; every reader that decodes a string checks it (ADR 0020, E5).
 pub(crate) fn skip(e: &Enc) -> TokenStream {
     match e {
         Enc::Bool => quote!(r.bool()?;),
         Enc::U64(_) => quote!(r.u64()?;),
         Enc::I64 => quote!(r.i64()?;),
-        Enc::Str => quote!(r.str()?;),
+        Enc::Str => quote!(r.skip_str()?;),
         Enc::Enum(_, variants) => {
             let count = Literal::u32_unsuffixed(variants.len() as u32);
             quote!(r.variant(#count)?;)

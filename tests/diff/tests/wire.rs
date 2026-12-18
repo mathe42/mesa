@@ -93,6 +93,20 @@ fn mangled(valid: Vec<u8>) -> impl Strategy<Value = Vec<u8>> {
     ]
 }
 
+/// A stored row of `todos` with the title as bytes: postcard encodes a
+/// `Vec<u8>` like a `str`, without the UTF-8 check. What it accepts is the
+/// form the field check of the server checks (ADR 0020, E5).
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct TodosRowForm {
+    list_id: u64,
+    title: Vec<u8>,
+    done: bool,
+    priority: s::Priority,
+    due: Option<i64>,
+    created: i64,
+}
+
 /// Generated writing gives the bytes of postcard; generated reading gives
 /// the value back.
 fn same_as_postcard<T>(v: &T) -> Result<(), TestCaseError>
@@ -137,13 +151,31 @@ proptest! {
         prop_assert_eq!(s::ListsRow::fast(&encode_row(&lists)), Some(lists));
     }
 
-    /// Mangled rows: the fast way and the field check accept exactly what
-    /// serde accepts.
+    /// Mangled rows: the fast way accepts exactly what serde accepts. The
+    /// field check of the byte copy checks the form, not UTF-8 (ADR 0020,
+    /// E5): it accepts exactly what serde accepts with the strings read as
+    /// bytes, and so everything serde accepts.
     #[test]
     fn mangled_rows(bytes in todos_row().prop_flat_map(|r| mangled(encode_row(&r)))) {
         let serde = decode_row::<s::TodosRow>(&bytes).ok();
         prop_assert_eq!(s::TodosRow::fast(&bytes), serde.clone());
-        prop_assert_eq!(s::todos_fields(&bytes).is_some(), serde.is_some());
+        let form = decode_row::<TodosRowForm>(&bytes).is_ok();
+        prop_assert_eq!(s::todos_fields(&bytes).is_some(), form);
+        prop_assert!(form || serde.is_none());
+    }
+
+    /// The same for the entry value of `todos.by_list` with
+    /// `include(title, priority, due)` (ADR 0020): its reader accepts what
+    /// serde accepts, its check the form.
+    #[test]
+    fn mangled_entry_values(
+        bytes in todos_row().prop_flat_map(|r| mangled(s::todos_by_list_value(&r)))
+    ) {
+        let serde = decode_row::<(String, s::Priority, Option<i64>)>(&bytes).ok();
+        prop_assert_eq!(s::todos_by_list_read(&bytes), serde.clone());
+        let form = decode_row::<(Vec<u8>, s::Priority, Option<i64>)>(&bytes).is_ok();
+        prop_assert_eq!(s::todos_by_list_include(&bytes).is_some(), form);
+        prop_assert!(form || serde.is_none());
     }
 
     #[test]

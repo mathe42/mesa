@@ -167,6 +167,15 @@ impl<'a> Reader<'a> {
         usize::try_from(self.u64()?).ok()
     }
 
+    /// Steps over a string: its length and that many bytes, without the
+    /// UTF-8 check. For the server, which copies stored strings and never
+    /// makes a `&str` of them (ADR 0020, E5).
+    #[inline]
+    pub fn skip_str(&mut self) -> Option<()> {
+        let n = self.len()?;
+        self.take(n).map(|_| ())
+    }
+
     #[inline]
     pub fn str(&mut self) -> Option<&'a str> {
         let n = self.len()?;
@@ -297,6 +306,24 @@ mod tests {
     use super::*;
 
     proptest! {
+        /// `skip_str` steps over what `str` reads, and over any bytes of
+        /// the right length, UTF-8 or not (ADR 0020, E5).
+        #[test]
+        fn skip_str_steps_over_any_string(bytes in prop::collection::vec(any::<u8>(), 0..300)) {
+            let mut enc = Vec::new();
+            put_u64(&mut enc, bytes.len() as u64);
+            enc.extend_from_slice(&bytes);
+            enc.push(0x2A);
+            let mut r = Reader::new(&enc);
+            prop_assert_eq!(r.skip_str(), Some(()));
+            prop_assert_eq!(r.byte(), Some(0x2A));
+            let mut r = Reader::new(&enc);
+            prop_assert_eq!(r.str().is_some(), std::str::from_utf8(&bytes).is_ok());
+            // Cut short: refused.
+            let mut r = Reader::new(&enc[..enc.len() - 2]);
+            prop_assert_eq!(r.skip_str(), None);
+        }
+
         #[test]
         fn varint_into_writes_what_put_u64_writes(v in any::<u64>()) {
             let mut buf = [0u8; 10];

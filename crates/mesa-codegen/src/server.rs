@@ -302,8 +302,9 @@ fn index_values(schema: &Schema) -> Result<TokenStream, CodegenError> {
                 i.include.join(", ")
             ));
             let doc_check = doc(&format!(
-                "Checks an entry value of `{name}` and returns where its fields start\n\
-                 in the bytes, and where the last one ends."
+                "Checks the form of an entry value of `{name}`, not whether its\n\
+                 strings are UTF-8 (ADR 0020, E5), and returns where its fields\n\
+                 start in the bytes, and where the last one ends."
             ));
             let doc_read = doc(&format!(
                 "The `include` fields of an entry value of `{name}`."
@@ -513,9 +514,10 @@ fn types(schema: &Schema) -> Result<TokenStream, CodegenError> {
         });
         let last = Literal::usize_unsuffixed(n);
         let doc = doc(&format!(
-            "Checks a stored row of `{}` as completely as decoding it would\n\
-             (ADR 0018) and returns where its fields start in the bytes, and\n\
-             where the last one ends.",
+            "Checks the form of a stored row of `{}` as decoding it would, but\n\
+             not whether its strings are UTF-8 (ADR 0018; ADR 0020, E5), and\n\
+             returns where its fields start in the bytes, and where the last\n\
+             one ends.",
             t.name
         ));
         row_wire.push(quote! {
