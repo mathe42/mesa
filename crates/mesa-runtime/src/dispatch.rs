@@ -214,22 +214,34 @@ impl<S: Service> Dispatcher<S> {
     /// transport-free form of a connection, for a client in the same
     /// process.
     pub fn exchange(&self, frame: &[u8]) -> (Vec<u8>, After) {
+        // Room for a small answer at once; larger ones grow.
+        let mut out = Vec::with_capacity(RESPONSE_HEADER_LEN + 256);
+        let after = self.exchange_into(frame, &mut out);
+        (out, after)
+    }
+
+    /// [`Dispatcher::exchange`] into a buffer of the caller, which can be
+    /// used again for the next call (ADR 0021). `out` is cleared first; it
+    /// stays empty where `exchange` answers nothing.
+    pub fn exchange_into(&self, frame: &[u8], out: &mut Vec<u8>) -> After {
+        out.clear();
         let Some(head) = frame.get(..REQUEST_HEADER_LEN) else {
-            return (Vec::new(), After::Close);
+            return After::Close;
         };
         let head: &[u8; REQUEST_HEADER_LEN] = head.try_into().expect("40 bytes");
         match self.check_header(head) {
-            Checked::Drop => (Vec::new(), After::Close),
-            Checked::Refuse(r) => (r.to_frame(), After::Close),
+            Checked::Drop => After::Close,
+            Checked::Refuse(r) => {
+                r.write_frame(out);
+                After::Close
+            }
             Checked::Call(h) => {
                 let payload = &frame[REQUEST_HEADER_LEN..];
                 if payload.len() != h.len as usize {
-                    return (Vec::new(), After::Close);
+                    return After::Close;
                 }
-                // Room for a small answer at once; larger ones grow.
-                let mut out = Vec::with_capacity(RESPONSE_HEADER_LEN + 256);
-                self.call_into(&h, payload, &mut out);
-                (out, After::Continue)
+                self.call_into(&h, payload, out);
+                After::Continue
             }
         }
     }

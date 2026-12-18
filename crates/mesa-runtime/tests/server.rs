@@ -202,6 +202,32 @@ fn exchange(d: &Dispatcher<Todo>, f: &[u8]) -> (Response, After) {
     (parse(&bytes), after)
 }
 
+/// `exchange_into` writes what `exchange` returns, into a buffer that is
+/// cleared and used again (ADR 0021).
+#[test]
+fn exchange_into_reuses_the_buffer() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = start(dir.path(), 1 << 20);
+    let mut out = vec![9; 3];
+    for f in [
+        frame(CREATE_LIST, rid(1), &payload::encode(&("A",))),
+        frame(OPEN_TODOS, RequestId::NONE, &payload::encode(&(1u64,))),
+        frame(0xdead_beef, RequestId::NONE, &[]),
+    ]
+    .iter()
+    {
+        let after = d.exchange_into(f, &mut out);
+        // The second call of the transaction replays its stored answer,
+        // byte for byte the same.
+        let (expected, expected_after) = d.exchange(f);
+        assert_eq!(out, expected);
+        assert_eq!(after, expected_after);
+    }
+    // Nothing to answer: the buffer is empty afterwards.
+    assert_eq!(d.exchange_into(b"MES", &mut out), After::Close);
+    assert!(out.is_empty());
+}
+
 fn error_code(r: &Response) -> Option<ErrorCode> {
     (r.status == Status::Error).then(|| ErrorCode::from_code(r.code).unwrap())
 }
