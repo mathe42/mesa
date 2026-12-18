@@ -1,14 +1,15 @@
 # Protokoll
 
-Stand: S4, Protokollversion 1, MVP-Konzept 0.3 (Abschnitte 8, 10 und 11), ADR 0011 und 0014.
+Stand: S4, Protokollversion 1, MVP-Konzept 0.3 (Abschnitte 8, 10 und 11), ADR 0011 und 0014; Abschnitt 7 aus O4 (ADR 0022).
 
 Dieses Dokument legt fest, wie Client und Server miteinander sprechen: Rahmen, Methoden-IDs, Abbruch- und Fehlercodes, Nutzlasten, Vorgangs-IDs und `api.json`. Rahmenkopf, Methoden-IDs und die Semantik der Vorgangs-ID gehören zu den Dingen, die schon jetzt richtig sein müssen (Konzept, Abschnitt 11). Eine Änderung daran braucht eine neue Protokollversion.
 
-Umsetzung: `crates/mesa-proto`, Signatur in `crates/mesa-ir/src/lir.rs` (`signature`), Server in `crates/mesa-runtime`, Client in `crates/mesa-client`.
+Umsetzung: `crates/mesa-proto`, Signatur in `crates/mesa-ir/src/lir.rs` (`signature`), Server in `crates/mesa-runtime`, Client in `crates/mesa-client`, gemeinsamer Speicher in `crates/mesa-shm`.
 
 ## 1. Verbindung
 
 - **Transport** ist ein Unix-Socket, unter Windows über `AF_UNIX` (ADR 0011). Das Protokoll hängt nicht vom Transport ab.
+- Auf Wunsch des Clients laufen die Rahmen einer Verbindung über gemeinsamen Speicher (Abschnitt 7). Rahmen, Methoden-IDs und Nutzlasten bleiben dieselben.
 - Über eine Verbindung laufen beliebig viele Aufrufe. Der Client schickt einen Anfragerahmen, der Server antwortet mit genau einem Antwortrahmen. Ein Client darf mehrere Anfragen hintereinander schicken, ohne auf die Antworten zu warten. Die Antworten kommen in der Reihenfolge der Anfragen. Es gibt deshalb keine Aufrufnummer.
 - Alle Zahlen im Kopf sind Big-Endian.
 
@@ -181,3 +182,83 @@ Die Vorgangs-ID sichert, dass eine wiederholte Transaktion höchstens einmal wir
 | `errors` | die Fehlercodes aus Abschnitt 3.3 |
 
 Typen stehen in derselben JSON-Form wie in der L-IR, etwa `{"Str": 200}`, `{"Id": "lists"}` oder `{"Opt": "Timestamp"}`. Methoden-IDs stehen als Zahl; sie passen in jede JSON-Zahl. Der Schnappschuss der TODO-App liegt in `tests/gen/todo/api.json`.
+
+## 7. Gemeinsamer Speicher
+
+Ein Client auf demselben Rechner kann die Rahmen einer Verbindung über gemeinsamen Speicher schicken statt über den Socket (ADR 0022). Er wählt das ausdrücklich; es gibt keinen stillen Wechsel und keinen Rückfall (ADR 0011). Der Socket bleibt bestehen: für den Aufbau, zum Wecken, für Rahmen, die nicht in den Speicher passen, und als Zeichen, dass das Gegenüber noch lebt. Unterstützt sind Linux und Windows.
+
+### 7.1 Aufbau
+
+Statt des ersten Anfragerahmens schickt der Client 8 Bytes:
+
+| Bytes | Feld | Inhalt |
+| --- | --- | --- |
+| 0–3 | Magic | `MSHM` |
+| 4–5 | Version | 1 (Big-Endian) |
+| 6–7 | Flags | 0 |
+
+Ein Server ohne gemeinsamen Speicher sieht ein fremdes Magic und schließt ohne Antwort (Abschnitt 2.1, Fall 1). Ein Server mit gemeinsamem Speicher legt ein Segment an und antwortet mit 24 Bytes, danach dem Namen des Segments:
+
+| Bytes | Feld | Inhalt |
+| --- | --- | --- |
+| 0–3 | Magic | `MSHM` |
+| 4–5 | Version | 1 |
+| 6 | Status | `0` angelegt, `1` nicht möglich (Version, Flags oder System); danach schließt der Server |
+| 7 | reserviert | 0 |
+| 8–11 | Größe | Bytes des Segments |
+| 12–15 | Anfrageplatz | Bytes |
+| 16–19 | Antwortplatz | Bytes |
+| 20–21 | Namenslänge | N |
+| 22–23 | reserviert | 0 |
+| 24– | Name | N Bytes UTF-8 |
+
+Alle Zahlen sind Big-Endian.
+
+- **Linux:** Das Segment ist ein `memfd` mit den Siegeln `SHRINK`, `GROW` und `SEAL`. Es hat keinen Namen (N = 0); der Dateideskriptor kommt als `SCM_RIGHTS` mit dieser Antwort.
+- **Windows:** Das Segment ist eine Sektion der Auslagerungsdatei mit dem Namen `Local\mesa-shm-` und 32 zufälligen Hexziffern. Ihre Zugriffsliste erlaubt nur dem Benutzer des Servers den Zugriff. Gibt es den Namen schon, legt der Server kein Segment an (Status 1).
+
+Das Segment gehört dem Server und hat eine feste Größe; der Client kann es nicht verkleinern. Es verschwindet, wenn beide Seiten es freigeben, auch nach einem Absturz.
+
+### 7.2 Segment
+
+Alle Felder sind 8 Bytes groß, an 8 Bytes ausgerichtet und werden nur atomar gelesen und geschrieben, in der Bytereihenfolge des Rechners (beide Seiten laufen auf demselben).
+
+| Byte | Feld | schreibt |
+| --- | --- | --- |
+| 0 | Magic `MESA-SHM` | Server, beim Anlegen |
+| 8 | Layout-Version 1 | Server, beim Anlegen |
+| 16 | Größe des Anfrageplatzes | Server, beim Anlegen |
+| 24 | Größe des Antwortplatzes | Server, beim Anlegen |
+| 128 | `req_seq`: Nummer der letzten Anfrage | Client |
+| 136 | `req_len`: Länge des Anfragerahmens | Client |
+| 144 | Client schläft (0/1) | Client |
+| 152 | Client hat beendet (0/1) | Client |
+| 256 | `resp_seq`: Nummer der beantworteten Anfrage | Server |
+| 264 | `resp_len`: Länge des Antwortrahmens | Server |
+| 272 | Server schläft (0/1) | Server |
+| 280 | Server hat beendet (0/1) | Server |
+| 4096 | Anfrageplatz | Client |
+| 4096 + Anfrageplatz | Antwortplatz | Server |
+
+Im MVP hat der Anfrageplatz 64 KiB, der Antwortplatz 256 KiB. Die Bytes eines Rahmens liegen in ihrer Reihenfolge im Platz.
+
+### 7.3 Ein Aufruf
+
+Über eine Verbindung mit gemeinsamem Speicher läuft ein Aufruf zur Zeit; ein Client schickt die nächste Anfrage erst nach der Antwort.
+
+1. Der Client schreibt den Anfragerahmen in den Anfrageplatz und `req_len`, danach erhöht er `req_seq` um 1. Passt der Rahmen nicht in den Platz, schreibt er `req_len` = 2⁶⁴−1 und schickt den Rahmen nach dem Erhöhen über den Socket.
+2. Der Server sieht eine neue `req_seq`. Ist `req_len` größer als der Platz (und nicht 2⁶⁴−1), schließt er ohne Antwort. Sonst **kopiert er den Rahmen in eigenen Speicher, bevor er irgendetwas prüft.** Danach gelten die Prüfungen aus Abschnitt 2.1 unverändert. Ist der kopierte Rahmen nicht genau Kopf und Nutzlast der angegebenen Länge, schließt er ohne Antwort.
+3. Der Server schreibt den Antwortrahmen in den Antwortplatz und `resp_len`, danach `resp_seq` = die beantwortete `req_seq`. Passt die Antwort nicht, schreibt er `resp_len` = 2⁶⁴−1 und schickt sie danach über den Socket.
+4. Der Client sieht die neue `resp_seq` und liest die Antwort wie in Abschnitt 2.2.
+
+Nach `BadHeader` oder `LimitExceeded` (Abschnitt 2.1, Fälle 2 und 3) schließt der Server wie bisher.
+
+### 7.4 Warten und Wecken
+
+Wer wartet, fragt die Nummer der Gegenseite eine Zeit lang aktiv ab (ADR 0017). Danach setzt er seinen Merker „schläft“, prüft die Nummer noch einmal und blockiert erst dann am Socket, mit einem Zeitlimit. Wer eine Nummer erhöht, prüft danach den Merker der Gegenseite; ist er gesetzt, schickt er ein Byte `00` über den Socket. Weckbytes können vor einem Rahmen auf dem Socket liegen und werden übersprungen; ein Rahmen beginnt immer mit `M`. Ein anderes Byte als `00` an Stelle eines Weckbytes ist ein Protokollfehler.
+
+Wer die Verbindung beendet, setzt seinen Merker „beendet“, weckt die Gegenseite, falls sie schläft, und schließt den Socket. Der Server beendet die Verbindung auch, wenn der Socket endet oder ein Fehler meldet.
+
+### 7.5 Was der Server dem Segment glaubt
+
+Nichts außer `req_seq`, `req_len` und den Merkern des Clients, und nur nach den Prüfungen oben. Er liest seine eigenen Felder nie zurück. Was der Client sonst in das Segment schreibt, trifft nur ihn selbst: Der Server hängt nicht davon ab, liest dadurch nicht außerhalb des Segments und gibt keine fremden Antworten heraus, weil jede Verbindung ihr eigenes Segment hat.
