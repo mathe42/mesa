@@ -80,3 +80,17 @@ jobs:
       - run: ../target/release/bench-prepare --size tiny
         working-directory: benches
       - run: bash benches/instructions.sh target/bench/tiny check
+
+  # mesa-lmdb, the only crate with unsafe code, under AddressSanitizer: Rust
+  # and the C part of LMDB (feature `asan`), with LeakSanitizer (ADR 0019).
+  # Nightly only for -Zsanitizer; the crate itself builds on stable.
+  asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: -Zsanitizer=address
+      RUSTDOCFLAGS: -Zsanitizer=address
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo +nightly test -p mesa-lmdb --features asan --target x86_64-unknown-linux-gnu
