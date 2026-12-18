@@ -12,8 +12,15 @@ use std::process::Command;
 use mesa_diff::repo_root;
 use serde_json::Value;
 
-/// The Mesa crates the server may depend on: runtime building blocks only.
-const MESA_ALLOWED: &[&str] = &["mesa-runtime", "mesa-codec", "mesa-clock", "mesa-proto"];
+/// The Mesa crates the server may depend on: runtime building blocks only;
+/// `mesa-lmdb` is the LMDB binding that replaced heed (ADR 0019).
+const MESA_ALLOWED: &[&str] = &[
+    "mesa-runtime",
+    "mesa-codec",
+    "mesa-clock",
+    "mesa-proto",
+    "mesa-lmdb",
+];
 
 /// Crates that would mean the server parses, checks, plans or interprets.
 const FORBIDDEN: &[&str] = &[

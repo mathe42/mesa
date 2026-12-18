@@ -6,10 +6,9 @@ mod hand;
 use std::path::Path;
 
 use hand::*;
-use heed::CommitOrAbort;
-use heed::types::Bytes;
 use mesa_clock::ManualClock;
-use mesa_runtime::{IdKeys, RtError, Store, StoreSpec, TxnError, open_env, table_rows};
+use mesa_lmdb::Env;
+use mesa_runtime::{IdKeys, RtError, Store, StoreSpec, TxnError, table_rows};
 
 const MAP_SIZE: usize = 10 << 20;
 
@@ -97,14 +96,11 @@ fn another_schema_is_refused() {
 
 /// Writes into `_catalog` behind the store's back.
 fn tamper(dir: &Path, key: &[u8], value: &[u8]) {
-    let env = open_env(dir, MAP_SIZE, 8).unwrap();
-    let wtxn = env.write_txn().unwrap();
-    env.create_databases_and_commit(wtxn, |o, w| -> Result<_, heed::Error> {
-        let catalog = o.create_database::<Bytes, Bytes>(w, Some("_catalog"))?;
-        catalog.put(w, key, value)?;
-        Ok(CommitOrAbort::<_, ()>::Commit(()))
-    })
-    .unwrap();
+    let env = Env::open(dir, MAP_SIZE, 8).unwrap();
+    let mut w = env.write_txn().unwrap();
+    let catalog = w.create_db("_catalog").unwrap();
+    w.put(catalog, key, value).unwrap();
+    w.commit().unwrap();
 }
 
 #[test]
@@ -132,13 +128,10 @@ fn another_format_version_is_refused() {
 fn a_foreign_lmdb_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let env = open_env(dir.path(), MAP_SIZE, 8).unwrap();
-        let wtxn = env.write_txn().unwrap();
-        env.create_databases_and_commit(wtxn, |o, w| -> Result<_, heed::Error> {
-            o.create_database::<Bytes, Bytes>(w, Some("foreign"))?;
-            Ok(CommitOrAbort::<_, ()>::Commit(()))
-        })
-        .unwrap();
+        let env = Env::open(dir.path(), MAP_SIZE, 8).unwrap();
+        let mut w = env.write_txn().unwrap();
+        w.create_db("foreign").unwrap();
+        w.commit().unwrap();
     }
     let err = Store::open(
         dir.path(),

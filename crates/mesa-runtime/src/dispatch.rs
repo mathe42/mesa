@@ -53,7 +53,7 @@ pub enum Checked {
 /// Dispatches calls to the generated functions. Cheap to clone: one per
 /// connection thread.
 pub struct Dispatcher<S: Service> {
-    env: heed::Env,
+    env: mesa_lmdb::Env,
     dbs: Arc<S::Dbs>,
     writer: mpsc::Sender<Job<S>>,
     max_request: u32,

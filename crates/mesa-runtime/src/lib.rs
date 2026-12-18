@@ -22,7 +22,6 @@
 //! - [`Transport`], [`UnixSocket`] and [`run`]: the socket server.
 
 mod dispatch;
-mod env;
 mod error;
 mod server;
 pub mod service;
@@ -30,7 +29,6 @@ mod store;
 mod transport;
 
 pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher};
-pub use env::open_env;
 pub use error::{RtError, TxnError};
 /// The data format of postcard without serde, for generated code
 /// (ADR 0018).
@@ -58,4 +56,4 @@ pub use mesa_proto::frame::Response;
 pub use mesa_proto::stream::DEFAULT_SPIN;
 
 /// The read transaction handed to read building blocks.
-pub use heed::RoTxn;
+pub use mesa_lmdb::RoTxn;

@@ -11,7 +11,7 @@ use mesa_codec::row::RowError;
 #[derive(Debug)]
 pub enum RtError {
     /// LMDB reported an error.
-    Lmdb(heed::Error),
+    Lmdb(mesa_lmdb::Error),
     /// The data directory could not be created.
     Io(std::io::Error),
     /// The operating system gave no random bytes for the `auto` keys.
@@ -84,8 +84,8 @@ impl fmt::Display for RtError {
 
 impl std::error::Error for RtError {}
 
-impl From<heed::Error> for RtError {
-    fn from(e: heed::Error) -> Self {
+impl From<mesa_lmdb::Error> for RtError {
+    fn from(e: mesa_lmdb::Error) -> Self {
         RtError::Lmdb(e)
     }
 }
@@ -117,8 +117,8 @@ impl<E> From<RtError> for TxnError<E> {
     }
 }
 
-impl<E> From<heed::Error> for TxnError<E> {
-    fn from(e: heed::Error) -> Self {
+impl<E> From<mesa_lmdb::Error> for TxnError<E> {
+    fn from(e: mesa_lmdb::Error) -> Self {
         TxnError::Rt(RtError::Lmdb(e))
     }
 }
