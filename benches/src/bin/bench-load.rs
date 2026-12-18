@@ -12,13 +12,18 @@
 //! cross-check with libpq.
 //!
 //! `mesa_socket_nospin` is Mesa over the socket without the spin before
-//! blocking, on client and server (`--spin-us 0`; ADR 0017). Each socket
-//! system gets its own server process, started before its measurements and
-//! stopped after them.
+//! blocking, on client and server (`--spin-us 0`; ADR 0017). `mesa_shm`
+//! is Mesa over shared memory next to the socket, `mesa_shm_nospin` the
+//! same without the spin, every wait through the bell (feature `shm`,
+//! ADR 0022). Each socket system gets its own server process, started
+//! before its measurements and stopped after them.
 //!
 //! The CPU time of a measurement is that of this process and, over the
 //! socket, of the server process, from the system ([`cpu_seconds`]), taken
-//! while the clients wait between warm-up and the counted seconds.
+//! while the clients wait before and after the counted seconds. For
+//! PostgreSQL the backends of the connections count too, where this
+//! process can see them (same machine or container; ADR 0022, E11);
+//! otherwise the column holds only the client.
 //!
 //! Prints one tab-separated line per measurement:
 //! `system case clients calls seconds calls_per_s p50_us p99_us cpu_us_per_call`.
@@ -114,6 +119,10 @@ impl Targets<'_> {
             #[cfg(feature = "spin")]
             "mesa_socket_nospin" => Box::new(mesa::over_socket_blocking(socket()?)),
             "mesa_inproc" => Box::new(mesa::in_process(self.dispatcher)),
+            #[cfg(feature = "shm")]
+            "mesa_shm" => Box::new(mesa::over_shm(socket()?)),
+            #[cfg(feature = "shm")]
+            "mesa_shm_nospin" => Box::new(mesa::over_shm_blocking(socket()?)),
             "sqlite" => Box::new(Sqlite::open(self.sqlite)?),
             "postgres" => Box::new(pg::Pg::connect(pg()?)?),
             "postgres_keyed" => Box::new(pg::PgKeyed::connect(pg()?, case.key_table())?),
@@ -191,17 +200,29 @@ fn measure(
     };
     let barrier = Barrier::new(clients);
     // The clients and this thread: after the warm-up, the CPU time is
-    // taken while the clients wait; then they count.
+    // taken while the clients wait; then they count; after counting it is
+    // taken again before they disconnect (a PostgreSQL backend ends with
+    // its connection).
     let warm = Barrier::new(clients + 1);
     let go = Barrier::new(clients + 1);
+    let counted = Barrier::new(clients + 1);
+    let leave = Barrier::new(clients + 1);
+    let backends = std::sync::Mutex::new(Vec::new());
     let mut cpu_before = f64::NAN;
+    let mut cpu_after = f64::NAN;
     let results: Vec<Result<(Histogram, f64), String>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..clients)
             .map(|c| {
                 let (barrier, warm, go) = (&barrier, &warm, &go);
+                let (counted, leave, backends) = (&counted, &leave, &backends);
                 let keys = &keys;
                 s.spawn(move || -> Result<(Histogram, f64), String> {
-                    let connected = targets.connect(system, case);
+                    let connected = targets.connect(system, case).map(|mut b| {
+                        if let Some(pid) = b.server_pid() {
+                            backends.lock().unwrap().push(pid);
+                        }
+                        b
+                    });
                     barrier.wait();
                     let order = key_order(keys, 0xC11E_0000 + c as u64);
                     let mut i = 0;
@@ -217,26 +238,43 @@ fn measure(
                     });
                     warm.wait();
                     go.wait();
-                    let mut backend = warmed?;
-                    let mut hist = Histogram::new();
-                    let start = Instant::now();
-                    let until = start + settings.secs;
-                    loop {
-                        let t = Instant::now();
-                        if t >= until {
-                            break;
+                    let result = warmed.and_then(|mut backend| {
+                        let mut hist = Histogram::new();
+                        let start = Instant::now();
+                        let until = start + settings.secs;
+                        loop {
+                            let t = Instant::now();
+                            if t >= until {
+                                break;
+                            }
+                            case.call(backend.as_mut(), order[i])?;
+                            hist.record(t.elapsed());
+                            i = (i + 1) % order.len();
                         }
-                        case.call(backend.as_mut(), order[i])?;
-                        hist.record(t.elapsed());
-                        i = (i + 1) % order.len();
-                    }
-                    Ok((hist, start.elapsed().as_secs_f64()))
+                        Ok((hist, start.elapsed().as_secs_f64(), backend))
+                    });
+                    counted.wait();
+                    leave.wait();
+                    result.map(|(hist, secs, _backend)| (hist, secs))
                 })
             })
             .collect();
         warm.wait();
-        cpu_before = cpu_seconds(pids).unwrap_or(f64::NAN);
+        let mut all_pids = pids.to_vec();
+        // Only backends this process can see; others would make the sum
+        // unknown.
+        all_pids.extend(
+            backends
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&pid| cpu_seconds(&[pid]).is_some()),
+        );
+        cpu_before = cpu_seconds(&all_pids).unwrap_or(f64::NAN);
         go.wait();
+        counted.wait();
+        cpu_after = cpu_seconds(&all_pids).unwrap_or(f64::NAN);
+        leave.wait();
         handles
             .into_iter()
             .map(|h| {
@@ -245,7 +283,7 @@ fn measure(
             })
             .collect()
     });
-    let cpu = cpu_seconds(pids).unwrap_or(f64::NAN) - cpu_before;
+    let cpu = cpu_after - cpu_before;
     let mut all = Histogram::new();
     let mut secs: f64 = 0.0;
     for r in results {
@@ -261,6 +299,14 @@ fn measure(
 fn server_for(args: &Args, data: &Prepared, system: &str) -> Result<Option<ServerProcess>, String> {
     Ok(match system {
         "mesa_socket" => Some(ServerProcess::start(&args.server(), data)?),
+        #[cfg(feature = "shm")]
+        "mesa_shm" => Some(ServerProcess::start(&args.server(), data)?),
+        #[cfg(feature = "shm")]
+        "mesa_shm_nospin" => Some(ServerProcess::start_with(
+            &args.server(),
+            data,
+            &["--spin-us", "0"],
+        )?),
         #[cfg(feature = "spin")]
         "mesa_socket_nospin" => Some(ServerProcess::start_with(
             &args.server(),
@@ -299,12 +345,17 @@ fn main() -> std::process::ExitCode {
         ])?;
         let spec = args.spec()?;
         let data = Prepared::open(&args.dir(&spec), spec)?;
-        let default_systems = if args.get("pg").is_some() {
-            "mesa_socket,mesa_inproc,sqlite,postgres,postgres_keyed"
+        let mesa_systems = if cfg!(feature = "shm") {
+            "mesa_socket,mesa_shm,mesa_inproc,sqlite"
         } else {
             "mesa_socket,mesa_inproc,sqlite"
         };
-        let systems = list(&args, "systems", default_systems);
+        let default_systems = if args.get("pg").is_some() {
+            format!("{mesa_systems},postgres,postgres_keyed")
+        } else {
+            mesa_systems.to_string()
+        };
+        let systems = list(&args, "systems", &default_systems);
         let cases = list(&args, "cases", "get_todo,open_todos_klein,open_todos_gross")
             .iter()
             .map(|c| Case::parse(c))

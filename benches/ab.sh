@@ -20,6 +20,9 @@
 #
 # OLD_SPIN=1: the old state has the spin of O1 (ADR 0017); it is built
 # with the feature `spin` and measured with mesa_socket_nospin too.
+# The new side also measures mesa_shm and mesa_shm_nospin (ADR 0022). An
+# old state without shared memory needs OLD_FEATURES without `shm`, e.g.
+# OLD_FEATURES="--no-default-features --features spin,slot".
 #
 # Environment: RUNS (3), SIZE (full), OLD_SPIN, BENCH_ARGS (criterion, default
 # "--warm-up-time 2 --measurement-time 4"), LOAD_ARGS (bench-load, default
@@ -150,6 +153,9 @@ measure() { # <side: a|b> <root> <run>
   local side="$1" root="$2" i="$3" systems="mesa_socket,mesa_inproc,sqlite"
   if [ "$side" = b ] || [ "$OLD_HAS_SPIN" = 1 ]; then
     systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"
+  fi
+  if [ "$side" = b ]; then
+    systems="mesa_socket,mesa_socket_nospin,mesa_shm,mesa_shm_nospin,mesa_inproc,sqlite"
   fi
   local R="$OUT/$side/run$i" DATA="$DATA_B"
   if [ "$side" = a ]; then DATA="$DATA_A"; fi

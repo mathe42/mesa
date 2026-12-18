@@ -76,6 +76,8 @@ fn read(c: &mut Criterion) {
 
     let mut systems: Vec<(&str, Box<dyn Backend>)> = vec![
         ("mesa_socket", Box::new(mesa::over_socket(server.socket()))),
+        #[cfg(feature = "shm")]
+        ("mesa_shm", Box::new(mesa::over_shm(server.socket()))),
         ("mesa_inproc", Box::new(mesa::in_process(&dispatcher))),
         (
             "sqlite",

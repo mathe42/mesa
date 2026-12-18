@@ -1,5 +1,6 @@
 //! Mesa through the generated client: over the socket to the release
-//! server as its own process, or to the dispatcher in the same process.
+//! server as its own process, over shared memory next to it (feature
+//! `shm`), or to the dispatcher in the same process.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -100,6 +101,114 @@ pub fn over_socket_blocking(socket: &Path) -> Mesa<todo_client::SocketExchange> 
     Mesa(TodoClient::with_exchange(
         todo_client::SocketExchange::with_spin(socket, Duration::ZERO),
     ))
+}
+
+/// A client over shared memory with the server at `socket` (ADR 0022).
+#[cfg(feature = "shm")]
+pub fn over_shm(socket: &Path) -> Mesa<todo_client::ShmExchange> {
+    Mesa(TodoClient::with_exchange(todo_client::ShmExchange::new(
+        socket,
+    )))
+}
+
+/// A client over shared memory that never spins before it sleeps, for a
+/// server started with `--spin-us 0`: every wait goes through the bell.
+#[cfg(feature = "shm")]
+pub fn over_shm_blocking(socket: &Path) -> Mesa<todo_client::ShmExchange> {
+    Mesa(TodoClient::with_exchange(
+        todo_client::ShmExchange::with_spin(socket, Duration::ZERO),
+    ))
+}
+
+/// The mailbox of shared memory in this process, on the heap, without
+/// waiting: the client end writes the request, the server end finds it at
+/// once, the dispatcher answers, the client end finds the answer at once.
+/// Deterministic, so Valgrind can count the cost of the mailbox: the
+/// series `kanal_*` of bench-stages (ADR 0022).
+#[cfg(feature = "shm")]
+pub struct InMailbox {
+    dispatcher: Dispatcher<todo_server::Server>,
+    ends: std::sync::Mutex<MailboxEnds>,
+}
+
+#[cfg(feature = "shm")]
+struct MailboxEnds {
+    server: mesa_shm::ServerEnd<std::sync::Arc<mesa_shm::HeapRegion>>,
+    client: mesa_shm::ClientEnd<std::sync::Arc<mesa_shm::HeapRegion>>,
+    request: Vec<u8>,
+    copied: Vec<u8>,
+    out: Vec<u8>,
+    response: Vec<u8>,
+}
+
+/// The bell of [`InMailbox`]: never needed, both ends find their frame.
+#[cfg(feature = "shm")]
+struct NoBell;
+
+#[cfg(feature = "shm")]
+impl mesa_shm::Bell for NoBell {
+    fn ring(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn sleep(&mut self, _: Duration) -> io::Result<mesa_shm::Wake> {
+        Err(io::Error::other("im Postfach wartet niemand"))
+    }
+}
+
+#[cfg(feature = "shm")]
+impl InMailbox {
+    pub fn new(dispatcher: &Dispatcher<todo_server::Server>) -> InMailbox {
+        let layout = mesa_shm::Layout::DEFAULT;
+        let region = std::sync::Arc::new(mesa_shm::HeapRegion::new(layout.size()));
+        let server = mesa_shm::ServerEnd::new(std::sync::Arc::clone(&region), layout);
+        let client = mesa_shm::ClientEnd::open(region).expect("a fresh mailbox");
+        InMailbox {
+            dispatcher: dispatcher.clone(),
+            ends: std::sync::Mutex::new(MailboxEnds {
+                server,
+                client,
+                request: Vec::new(),
+                copied: Vec::new(),
+                out: Vec::new(),
+                response: Vec::new(),
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "shm")]
+impl Exchange for InMailbox {
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
+        use mesa_shm::Incoming;
+        let mut guard = self.ends.lock().unwrap_or_else(|p| p.into_inner());
+        let e = &mut *guard;
+        e.request.clear();
+        request(&mut e.request)?;
+        let unexpected = || io::Error::other("das Postfach hat den Rahmen nicht im Platz");
+        e.client.send(&e.request);
+        let Some(Incoming::Slot(len)) = e.server.poll()? else {
+            return Err(unexpected());
+        };
+        e.server.read_request(len, &mut e.copied);
+        self.dispatcher.exchange_into(&e.copied, &mut e.out);
+        e.server.respond(&e.out);
+        let Some(Incoming::Slot(len)) = e.client.wait(Duration::ZERO, &mut NoBell)? else {
+            return Err(unexpected());
+        };
+        e.client.read_response(len, &mut e.response);
+        Ok(response(&e.response))
+    }
+}
+
+/// The generated client through [`InMailbox`].
+#[cfg(feature = "shm")]
+pub fn in_mailbox(dispatcher: &Dispatcher<todo_server::Server>) -> Mesa<InMailbox> {
+    Mesa(TodoClient::with_exchange(InMailbox::new(dispatcher)))
 }
 
 /// The store copy of a prepared data set, opened in this process. Clone

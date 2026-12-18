@@ -8,7 +8,10 @@
 //! In the tables, the new `mesa_socket_nospin` (no spin before blocking)
 //! is compared with the old `mesa_socket_nospin` if the old side measured
 //! it, else with the old `mesa_socket` (a state before O1, which never
-//! spun).
+//! spun). The new `mesa_shm` (shared memory, ADR 0022) is compared with the
+//! old `mesa_socket`, `mesa_shm_nospin` with the old `mesa_socket_nospin`.
+//! If the new side measured `mesa_shm` and the old did not, the acceptance
+//! criteria of O4 follow.
 //!
 //! `bench-compare --dir <ergebnisverzeichnis>`
 
@@ -18,12 +21,21 @@ use std::path::{Path, PathBuf};
 use mesa_bench::{Args, run_main};
 
 const CASES: [&str; 3] = ["get_todo", "open_todos_klein", "open_todos_gross"];
-const CRITERION_SYSTEMS: [&str; 3] = ["mesa_socket", "mesa_inproc", "sqlite"];
+/// The criterion systems of the new side and the system of the old side
+/// each is compared with.
+const CRITERION_SYSTEMS: [(&str, &str); 4] = [
+    ("mesa_socket", "mesa_socket"),
+    ("mesa_shm", "mesa_socket"),
+    ("mesa_inproc", "mesa_inproc"),
+    ("sqlite", "sqlite"),
+];
 /// The systems of the new side and the system of the old side each is
 /// compared with.
-const PAIRS: [(&str, &str); 4] = [
+const PAIRS: [(&str, &str); 6] = [
     ("mesa_socket", "mesa_socket"),
     ("mesa_socket_nospin", "mesa_socket"),
+    ("mesa_shm", "mesa_socket"),
+    ("mesa_shm_nospin", "mesa_socket_nospin"),
     ("mesa_inproc", "mesa_inproc"),
     ("sqlite", "sqlite"),
 ];
@@ -151,18 +163,22 @@ fn main() -> std::process::ExitCode {
             b_runs.len()
         );
         println!();
-        println!("| Fall | System | alt | neu | neu / alt |");
+        println!("| Fall | System (neu) | alt | neu | neu / alt |");
         println!("| --- | --- | ---: | ---: | ---: |");
         for case in CASES {
-            for system in CRITERION_SYSTEMS {
-                let side = |runs: &[PathBuf]| -> Result<f64, String> {
+            for (system, old_system) in CRITERION_SYSTEMS {
+                let side = |runs: &[PathBuf], system: &str| -> Result<f64, String> {
                     let v = runs
                         .iter()
                         .map(|r| criterion(r, case, system))
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(median(&v))
                 };
-                let (a, b) = (side(&a_runs)?, side(&b_runs)?);
+                let b = side(&b_runs, system)?;
+                if !b.is_finite() {
+                    continue;
+                }
+                let a = side(&a_runs, old_system)?;
                 println!(
                     "| {case} | {system} | {} | {} | {} |",
                     fmt(a, 2),
@@ -222,6 +238,10 @@ fn main() -> std::process::ExitCode {
         println!();
 
         write_table(&a_runs, &b_runs)?;
+
+        if b.keys().any(|k| k.0 == "mesa_shm") && !a.keys().any(|k| k.0 == "mesa_shm") {
+            o4_acceptance(&a, &b);
+        }
 
         // The criteria of O1 compare a state before O1 (no spin on the old
         // side); for later states the ADR of the step names its own.
@@ -291,6 +311,78 @@ fn main() -> std::process::ExitCode {
         }
         Ok(())
     })
+}
+
+/// The criteria of O4 (ADR 0022): `mesa_shm` new against `mesa_socket`
+/// old, and the socket not worse than before.
+fn o4_acceptance(a: &Loads, b: &Loads) {
+    println!("### Abnahme von O4 (ADR 0022)");
+    println!();
+    let shm = |case: &str, n: usize| med(b, "mesa_shm", case, n);
+    let old = |case: &str, n: usize| med(a, "mesa_socket", case, n);
+    if let (Some(new), Some(old)) = (shm("get_todo", 1), old("get_todo", 1)) {
+        let (p50, cps, cpu) = (new.p50 / old.p50, new.cps / old.cps, new.cpu / old.cpu);
+        println!(
+            "- get_todo, 1 Client: p50 neu / alt = {} (≤ 0.35: **{}**), Durchsatz = {} (≥ 2.5: **{}**), CPU je Aufruf = {} (≤ 0.5: **{}**)",
+            fmt(p50, 2),
+            verdict(p50 <= 0.35),
+            fmt(cps, 2),
+            verdict(cps >= 2.5),
+            fmt(cpu, 2),
+            verdict(cpu <= 0.5)
+        );
+    }
+    for (case, limit) in [("open_todos_klein", 0.85), ("open_todos_gross", 0.95)] {
+        if let (Some(new), Some(old)) = (shm(case, 1), old(case, 1)) {
+            let r = new.p50 / old.p50;
+            println!(
+                "- {case}, 1 Client: p50 neu / alt = {} (≤ {limit}: **{}**)",
+                fmt(r, 2),
+                verdict(r <= limit)
+            );
+        }
+    }
+    for case in CASES {
+        for n in [4, 8] {
+            if let (Some(new), Some(old)) = (shm(case, n), old(case, n)) {
+                let ok = new.cps >= old.cps && new.p99 <= 2.0 * old.p99;
+                println!(
+                    "- {case}, {n} Clients: Durchsatz neu / alt = {}, p99 neu / alt = {} (≥ 1 und ≤ 2): **{}**",
+                    fmt(new.cps / old.cps, 2),
+                    fmt(new.p99 / old.p99, 2),
+                    verdict(ok)
+                );
+            }
+        }
+    }
+    for system in ["mesa_socket", "mesa_socket_nospin"] {
+        for case in CASES {
+            for n in [1, 4, 8] {
+                if let (Some(new), Some(old)) = (med(b, system, case, n), med(a, system, case, n)) {
+                    let r = new.cps / old.cps;
+                    if r < 0.95 {
+                        println!(
+                            "- {system}, {case}, {n} Clients: Durchsatz neu / alt = {} (≥ 0.95): **verfehlt**",
+                            fmt(r, 2)
+                        );
+                    }
+                }
+            }
+        }
+        println!(
+            "- {system}: jeder Fall mit Durchsatz neu / alt ≥ 0.95, sofern oben nicht anders genannt"
+        );
+    }
+    if let (Some(new), Some(old)) = (
+        med(b, "sqlite", "get_todo", 1),
+        med(a, "sqlite", "get_todo", 1),
+    ) {
+        println!(
+            "- Vergleichsgröße SQLite, get_todo, 1 Client: Durchsatz neu / alt = {} (Drift der Sitzung)",
+            fmt(new.cps / old.cps, 2)
+        );
+    }
+    println!();
 }
 
 /// The ns per call of each write series in one run, if it was measured.

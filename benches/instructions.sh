@@ -26,6 +26,7 @@ SERIES="direkt_get_todo direkt_open_todos_klein direkt_open_todos_gross leer_im_
 im_prozess_get_todo im_prozess_open_todos_klein im_prozess_open_todos_gross \
 server_get_todo server_open_todos_klein server_open_todos_gross \
 verbindung_get_todo verbindung_open_todos_klein verbindung_open_todos_gross \
+kanal_leer kanal_get_todo \
 schreiben_add_todo schreiben_set_done schreiben_rename_todo schreiben_delete_todo"
 TOLERANCE="1.03"
 

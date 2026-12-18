@@ -40,7 +40,7 @@ name = "read"
 harness = false
 
 [features]
-default = ["spin", "slot"]
+default = ["spin", "slot", "shm"]
 # The read transaction of a connection kept by reset/renew (ADR 0019): the
 # series `verbindung_*` of bench-stages. Older states are built without it
 # (ab.sh, OLD_FEATURES).
@@ -49,6 +49,10 @@ slot = []
 # `mesa_socket_nospin`. `ab.sh` builds the older side without it, so the
 # same harness measures a state from before O1.
 spin = []
+# Shared memory between client and server (ADR 0022): the systems
+# `mesa_shm` and `mesa_shm_nospin` and the series `kanal_*`. `ab.sh` builds
+# an older side without it.
+shm = ["dep:mesa-shm"]
 
 [dependencies]
 todo-server = { path = "../target/mesa/todo/server" }
@@ -57,6 +61,7 @@ mesa-runtime = { path = "../crates/mesa-runtime" }
 mesa-client = { path = "../crates/mesa-client" }
 mesa-proto = { path = "../crates/mesa-proto" }
 mesa-clock = { path = "../crates/mesa-clock" }
+mesa-shm = { path = "../crates/mesa-shm", optional = true }
 # SQLite compiled in, so every platform measures the same version
 # (ADR 0016).
 rusqlite = { version = "0.44", features = ["bundled"] }

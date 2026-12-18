@@ -19,6 +19,8 @@ fn main() -> std::process::ExitCode {
         let data = Prepared::open(&args.dir(&spec), spec)?;
         let server = ServerProcess::start(&args.server(), &data)?;
         let mut socket = mesa::over_socket(server.socket());
+        #[cfg(feature = "shm")]
+        let mut shm = mesa::over_shm(server.socket());
         let dispatcher = mesa::open_in_process(&data)?;
         let mut inproc = mesa::in_process(&dispatcher);
         let mut lite = Sqlite::open(&data.sqlite_path())?;
@@ -38,6 +40,8 @@ fn main() -> std::process::ExitCode {
 
         let mut systems: Vec<(&str, &mut dyn Backend)> = vec![
             ("Mesa (Socket)", &mut socket),
+            #[cfg(feature = "shm")]
+            ("Mesa (gemeinsamer Speicher)", &mut shm),
             ("Mesa (im Prozess)", &mut inproc),
             ("SQLite", &mut lite),
         ];

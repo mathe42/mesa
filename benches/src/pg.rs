@@ -207,6 +207,11 @@ impl Backend for Pg {
             .map_err(err)?;
         Ok(page(rows))
     }
+
+    fn server_pid(&mut self) -> Option<u32> {
+        let r = self.client.query_one("SELECT pg_backend_pid()", &[]).ok()?;
+        u32::try_from(r.get::<_, i32>(0)).ok()
+    }
 }
 
 /// Like [`Pg`], but the key is the number in `bench_keys_*`, exactly as in
@@ -239,5 +244,10 @@ impl Backend for PgKeyed {
     fn open_todos(&mut self, n: u64) -> Result<Page, String> {
         let rows = self.client.query(&self.open, &[&(n as i32)]).map_err(err)?;
         Ok(page(rows))
+    }
+
+    fn server_pid(&mut self) -> Option<u32> {
+        let r = self.client.query_one("SELECT pg_backend_pid()", &[]).ok()?;
+        u32::try_from(r.get::<_, i32>(0)).ok()
     }
 }

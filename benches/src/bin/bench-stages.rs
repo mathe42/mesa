@@ -12,8 +12,14 @@
 //! - `verbindung_<fall>`: the same as a connection of the server does it,
 //!   with the read transaction kept between calls by reset/renew
 //!   (`Dispatcher::call_in`, ADR 0019; feature `slot`);
+//! - `kanal_leer`, `kanal_get_todo`: the empty call and `get_todo` of the
+//!   generated client through the mailbox of shared memory on the heap of
+//!   this process, without waiting (feature `shm`, ADR 0022): the cost of
+//!   the mailbox next to `leer_im_prozess` and `im_prozess_get_todo`;
 //! - `leer_socket`, `leer_socket_nospin`: the empty call over the socket
 //!   to the release server, with and without the spin before blocking;
+//! - `leer_shm`, `leer_shm_nospin`: the same over shared memory (feature
+//!   `shm`);
 //! - `schreiben_<txn>`: a transaction through the generated client in this
 //!   process, with synchronous commit, on a fresh copy of the store
 //!   (ADR 0020): `add_todo` in a small list, `set_done` that moves the
@@ -57,6 +63,8 @@ const IN_PROCESS: [&str; 10] = [
     "verbindung_open_todos_gross",
 ];
 const SOCKET: [&str; 2] = ["leer_socket", "leer_socket_nospin"];
+const MAILBOX: [&str; 2] = ["kanal_leer", "kanal_get_todo"];
+const SHM: [&str; 2] = ["leer_shm", "leer_shm_nospin"];
 const WRITE: [&str; 4] = [
     "schreiben_add_todo",
     "schreiben_set_done",
@@ -128,6 +136,8 @@ fn main() -> std::process::ExitCode {
             .iter()
             .chain(&IN_PROCESS)
             .chain(&SOCKET)
+            .chain(&MAILBOX)
+            .chain(&SHM)
             .chain(&WRITE)
             .copied()
             .collect();
@@ -248,6 +258,48 @@ fn main() -> std::process::ExitCode {
             let ns = socket_series(&args, &data, calls, blocking)?;
             report(s, ns);
         }
+        let mailbox = wanted(&MAILBOX);
+        if !mailbox.is_empty() {
+            #[cfg(feature = "shm")]
+            {
+                let dispatcher = mesa::open_in_process(&data)?;
+                let mut client = mesa::in_mailbox(&dispatcher);
+                let inbox = mesa::InMailbox::new(&dispatcher);
+                let empty = empty_call();
+                for s in mailbox {
+                    let ns = time(calls, keys(&data, s), |k| {
+                        if s == "kanal_leer" {
+                            let len = inbox
+                                .exchange(
+                                    |frame| {
+                                        frame.extend_from_slice(&empty);
+                                        Ok(())
+                                    },
+                                    |answer| answer.len(),
+                                )
+                                .map_err(|e| e.to_string())?;
+                            black_box(len);
+                        } else {
+                            black_box(client.get_todo(k)?);
+                        }
+                        Ok(())
+                    })?;
+                    report(s, ns);
+                }
+            }
+            #[cfg(not(feature = "shm"))]
+            return Err("`kanal_*` braucht das Feature `shm`".into());
+        }
+        #[cfg(feature = "shm")]
+        for s in wanted(&SHM) {
+            let blocking = s == "leer_shm_nospin";
+            let ns = shm_series(&args, &data, calls, blocking)?;
+            report(s, ns);
+        }
+        #[cfg(not(feature = "shm"))]
+        if let Some(s) = wanted(&SHM).first() {
+            return Err(format!("`{s}` braucht das Feature `shm`"));
+        }
         for s in wanted(&WRITE) {
             let ns = write_series(&data, calls, s)?;
             report(s, ns);
@@ -277,6 +329,32 @@ fn socket_series(
     };
     #[cfg(not(feature = "spin"))]
     let exchange = todo_client::SocketExchange::new(server.socket());
+    let empty = empty_call();
+    time(calls, &data.keys.todos, |_| {
+        let len = exchange
+            .exchange(
+                |frame| {
+                    frame.extend_from_slice(&empty);
+                    Ok(())
+                },
+                |answer| answer.len(),
+            )
+            .map_err(|e| e.to_string())?;
+        black_box(len);
+        Ok(())
+    })
+}
+
+/// The empty call over shared memory, to a server of its own.
+#[cfg(feature = "shm")]
+fn shm_series(args: &Args, data: &Prepared, calls: usize, blocking: bool) -> Result<f64, String> {
+    let extra: &[&str] = if blocking { &["--spin-us", "0"] } else { &[] };
+    let server = ServerProcess::start_with(&args.server(), data, extra)?;
+    let exchange = if blocking {
+        todo_client::ShmExchange::with_spin(server.socket(), std::time::Duration::ZERO)
+    } else {
+        todo_client::ShmExchange::new(server.socket())
+    };
     let empty = empty_call();
     time(calls, &data.keys.todos, |_| {
         let len = exchange

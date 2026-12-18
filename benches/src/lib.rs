@@ -53,6 +53,12 @@ pub trait Backend {
     fn get_todo(&mut self, id: u64) -> Result<Option<Row>, String>;
     /// `query open_todos(list: Id<lists>) -> Seq<TodoRow>`, `limit 500`
     fn open_todos(&mut self, list: u64) -> Result<Page, String>;
+    /// The process that serves this connection on the server's side, if it
+    /// has one of its own (a PostgreSQL backend): its CPU time counts too
+    /// (ADR 0022, E11).
+    fn server_pid(&mut self) -> Option<u32> {
+        None
+    }
 }
 
 /// The root of the Mesa repository.
