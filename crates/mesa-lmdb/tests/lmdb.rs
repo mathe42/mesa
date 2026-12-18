@@ -214,7 +214,7 @@ fn a_full_map_is_an_error() {
         .map(|i| w.put(db, &i.to_be_bytes(), &big))
         .find_map(Result::err)
         .expect("the map fills up");
-    assert!(err.is_map_full(), "{err}");
+    assert_eq!(err, Error::MapFull, "{err}");
 }
 
 /// Many readers, some with reset/renew, and one writer. Every commit

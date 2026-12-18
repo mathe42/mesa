@@ -129,6 +129,9 @@ use lmdb_master_sys as ffi;
 /// An error of LMDB, or of this binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// `MDB_MAP_FULL`: the map size is used up; the write transaction
+    /// cannot go on.
+    MapFull,
     /// LMDB returned this code.
     Mdb(i32),
     /// The environment at this path is already open in this process; LMDB
@@ -144,15 +147,23 @@ pub enum Error {
 }
 
 impl Error {
-    /// `MDB_MAP_FULL`: the map size is used up.
-    pub fn is_map_full(&self) -> bool {
-        *self == Error::Mdb(ffi::MDB_MAP_FULL)
+    /// The error of an LMDB return code other than success.
+    fn from_code(code: i32) -> Error {
+        if code == ffi::MDB_MAP_FULL {
+            Error::MapFull
+        } else {
+            Error::Mdb(code)
+        }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::MapFull => write!(
+                f,
+                "die Map ist voll (MDB_MAP_FULL); eine größere Map-Größe ist nötig"
+            ),
             Error::Mdb(code) if (ffi::MDB_KEYEXIST..=ffi::MDB_LAST_ERRCODE).contains(code) => {
                 // SAFETY: for the codes of LMDB itself, mdb_strerror returns
                 // a pointer into a static table of NUL-terminated strings
@@ -189,7 +200,7 @@ fn check(code: i32) -> Result<()> {
     if code == ffi::MDB_SUCCESS {
         Ok(())
     } else {
-        Err(Error::Mdb(code))
+        Err(Error::from_code(code))
     }
 }
 
@@ -558,7 +569,7 @@ impl<'e> ResetTxn<'e> {
         if r != 0 {
             // SAFETY: a failed renew leaves a reset handle, which abort frees.
             unsafe { ffi::mdb_txn_abort(txn.ptr) };
-            return Err(Error::Mdb(r));
+            return Err(Error::from_code(r));
         }
         Ok(RoTxn {
             env: txn.env,
@@ -720,7 +731,7 @@ impl<'t> Iterator for Iter<'t> {
         }
         if r != 0 {
             self.op = None;
-            return Some(Err(Error::Mdb(r)));
+            return Some(Err(Error::from_code(r)));
         }
         self.op = Some(ffi::MDB_NEXT);
         // SAFETY: on success both point into the map and stay valid while
