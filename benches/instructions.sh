@@ -40,6 +40,11 @@ for s in $SERIES; do
   per=$(( (two - one) / (CALLS + CALLS / 10) ))
   base="$(awk -F'\t' -v s="$s" '$1 == s { print $2 }' "$BASELINE" 2> /dev/null || true)"
   printf '%s\t%s\t%s\n' "$s" "$per" "${base:-–}"
+  # In GitHub Actions also as an annotation: readable via the API without
+  # access to the job log, so the baseline can be taken from it.
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "::notice title=instructions $s::$s $per (Grundlinie ${base:--})"
+  fi
   if [ "$MODE" = check ] && [ -n "$base" ]; then
     if awk -v p="$per" -v b="$base" -v t="$TOLERANCE" 'BEGIN { exit !(p > b * t) }'; then
       echo "instructions.sh: $s braucht $per Befehle je Aufruf, Grundlinie $base (mehr als 3 % darüber)" >&2
