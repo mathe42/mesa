@@ -1,0 +1,367 @@
+//! The data format of postcard 1.x, read and written without serde, for
+//! generated code (ADR 0018). The bytes are those of postcard: rows
+//! (`spec/storage.md`, section 4) and payloads (`spec/protocol.md`,
+//! section 4) stay the same.
+//!
+//! The rules of postcard 1.2 that matter here:
+//!
+//! - unsigned integers are varints (LEB128), at most 10 bytes for `u64`
+//!   and 5 for `u32`; the last of the maximum number of bytes may only
+//!   carry the bits that are left; longer than necessary encodings are
+//!   accepted;
+//! - `i64` is zigzag, then varint;
+//! - `bool` is one byte 0 or 1, an `Option` one tag byte 0 or 1 before the
+//!   value;
+//! - a string is its length in bytes as varint, then valid UTF-8;
+//! - an enum is the variant number as `u32` varint;
+//! - a sequence is its length as varint, then the elements; structs and
+//!   tuples are their fields one after the other.
+//!
+//! A reader returns `None` for anything postcard rejects. Generated code
+//! then falls back to serde, so that error messages stay the same.
+
+/// Reads values from bytes, front to back.
+#[derive(Clone, Debug)]
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, pos: 0 }
+    }
+
+    /// How many bytes are read.
+    #[inline]
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    /// Whether all bytes are read.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.pos == self.bytes.len()
+    }
+
+    #[inline]
+    pub fn byte(&mut self) -> Option<u8> {
+        let b = *self.bytes.get(self.pos)?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    #[inline]
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(n)?;
+        let s = self.bytes.get(self.pos..end)?;
+        self.pos = end;
+        Some(s)
+    }
+
+    #[inline]
+    pub fn u64(&mut self) -> Option<u64> {
+        let mut out = 0u64;
+        for i in 0..10 {
+            let b = self.byte()?;
+            out |= u64::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return if i == 9 && b > 0x01 { None } else { Some(out) };
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub fn u32(&mut self) -> Option<u32> {
+        let mut out = 0u32;
+        for i in 0..5 {
+            let b = self.byte()?;
+            out |= u32::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return if i == 4 && b > 0x0f { None } else { Some(out) };
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub fn i64(&mut self) -> Option<i64> {
+        let n = self.u64()?;
+        Some(((n >> 1) as i64) ^ -((n & 1) as i64))
+    }
+
+    #[inline]
+    pub fn bool(&mut self) -> Option<bool> {
+        match self.byte()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The tag of an `Option`: whether a value follows.
+    #[inline]
+    pub fn option(&mut self) -> Option<bool> {
+        self.bool()
+    }
+
+    /// A length: of a string or a sequence.
+    #[inline]
+    pub fn len(&mut self) -> Option<usize> {
+        usize::try_from(self.u64()?).ok()
+    }
+
+    #[inline]
+    pub fn str(&mut self) -> Option<&'a str> {
+        let n = self.len()?;
+        std::str::from_utf8(self.take(n)?).ok()
+    }
+
+    /// The number of an enum variant, below `count`.
+    #[inline]
+    pub fn variant(&mut self, count: u32) -> Option<u32> {
+        self.u32().filter(|v| *v < count)
+    }
+}
+
+/// A value in the data format of postcard, read and written by generated
+/// code.
+pub trait Wire: Sized {
+    fn read(r: &mut Reader<'_>) -> Option<Self>;
+    fn write(&self, out: &mut Vec<u8>);
+}
+
+/// Reads one value that takes all of `bytes`.
+#[inline]
+pub fn exact<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> Option<T>) -> Option<T> {
+    let mut r = Reader::new(bytes);
+    let v = read(&mut r)?;
+    r.is_empty().then_some(v)
+}
+
+/// Reads an `Option<T>`.
+#[inline]
+pub fn read_option<T: Wire>(r: &mut Reader<'_>) -> Option<Option<T>> {
+    Some(if r.option()? { Some(T::read(r)?) } else { None })
+}
+
+/// Reads a sequence of `T`.
+#[inline]
+pub fn read_seq<T: Wire>(r: &mut Reader<'_>) -> Option<Vec<T>> {
+    let n = r.len()?;
+    // Every element takes at least one byte: no more room than bytes left.
+    let mut v = Vec::with_capacity(n.min(r.bytes.len() - r.pos));
+    for _ in 0..n {
+        v.push(T::read(r)?);
+    }
+    Some(v)
+}
+
+/// Writes an `Option<T>`.
+#[inline]
+pub fn write_option<T: Wire>(v: &Option<T>, out: &mut Vec<u8>) {
+    match v {
+        Some(x) => {
+            out.push(1);
+            x.write(out);
+        }
+        None => out.push(0),
+    }
+}
+
+/// Writes a sequence of `T`.
+#[inline]
+pub fn write_seq<T: Wire>(v: &[T], out: &mut Vec<u8>) {
+    put_u64(out, v.len() as u64);
+    for x in v {
+        x.write(out);
+    }
+}
+
+/// The number of bytes of `v` as varint.
+#[inline]
+pub fn varint_len(mut v: u64) -> usize {
+    let mut n = 1;
+    while v >= 0x80 {
+        v >>= 7;
+        n += 1;
+    }
+    n
+}
+
+#[inline]
+pub fn put_u64(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+#[inline]
+pub fn put_u32(out: &mut Vec<u8>, v: u32) {
+    put_u64(out, u64::from(v));
+}
+
+#[inline]
+pub fn put_i64(out: &mut Vec<u8>, v: i64) {
+    put_u64(out, ((v << 1) ^ (v >> 63)) as u64);
+}
+
+#[inline]
+pub fn put_bool(out: &mut Vec<u8>, v: bool) {
+    out.push(u8::from(v));
+}
+
+#[inline]
+pub fn put_str(out: &mut Vec<u8>, v: &str) {
+    put_u64(out, v.len() as u64);
+    out.extend_from_slice(v.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    enum Three {
+        A,
+        B,
+        C,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct All {
+        a: u64,
+        b: i64,
+        c: bool,
+        d: String,
+        e: Option<i64>,
+        f: Three,
+        g: Vec<Option<String>>,
+    }
+
+    fn three(v: u32) -> Three {
+        [Three::A, Three::B, Three::C][v as usize].clone()
+    }
+
+    impl Wire for All {
+        fn read(r: &mut Reader<'_>) -> Option<All> {
+            let a = r.u64()?;
+            let b = r.i64()?;
+            let c = r.bool()?;
+            let d = r.str()?.to_owned();
+            let e = if r.option()? { Some(r.i64()?) } else { None };
+            let f = three(r.variant(3)?);
+            let n = r.len()?;
+            let mut g = Vec::new();
+            for _ in 0..n {
+                g.push(if r.option()? {
+                    Some(r.str()?.to_owned())
+                } else {
+                    None
+                });
+            }
+            Some(All {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+            })
+        }
+
+        fn write(&self, out: &mut Vec<u8>) {
+            put_u64(out, self.a);
+            put_i64(out, self.b);
+            put_bool(out, self.c);
+            put_str(out, &self.d);
+            match self.e {
+                Some(x) => {
+                    out.push(1);
+                    put_i64(out, x);
+                }
+                None => out.push(0),
+            }
+            put_u32(out, self.f.clone() as u32);
+            put_u64(out, self.g.len() as u64);
+            for x in &self.g {
+                match x {
+                    Some(s) => {
+                        out.push(1);
+                        put_str(out, s);
+                    }
+                    None => out.push(0),
+                }
+            }
+        }
+    }
+
+    fn all() -> impl Strategy<Value = All> {
+        (
+            any::<u64>(),
+            any::<i64>(),
+            any::<bool>(),
+            ".{0,20}",
+            any::<Option<i64>>(),
+            0u32..3,
+            prop::collection::vec(prop::option::of(".{0,5}"), 0..4),
+        )
+            .prop_map(|(a, b, c, d, e, f, g)| All {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f: three(f),
+                g,
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// The same bytes as postcard, and back.
+        #[test]
+        fn writes_what_postcard_writes(v in all()) {
+            let mut out = Vec::new();
+            v.write(&mut out);
+            prop_assert_eq!(&out, &postcard::to_allocvec(&v).unwrap());
+            prop_assert_eq!(exact(&out, All::read), Some(v));
+        }
+
+        /// On any bytes, both accept the same value or both refuse.
+        #[test]
+        fn reads_what_postcard_reads(bytes in prop::collection::vec(any::<u8>(), 0..40)) {
+            let ours = exact(&bytes, All::read);
+            let theirs = postcard::from_bytes::<All>(&bytes)
+                .ok()
+                .filter(|_| postcard::take_from_bytes::<All>(&bytes).is_ok_and(|(_, rest)| rest.is_empty()));
+            prop_assert_eq!(ours, theirs);
+        }
+
+        /// Varints at the edges: as postcard, including overlong encodings
+        /// and the last byte.
+        #[test]
+        fn varints_as_postcard(bytes in prop::collection::vec(prop_oneof![Just(0x80u8), Just(0xffu8), Just(0x00), Just(0x01), Just(0x0f), Just(0x10), Just(0x02)], 1..12)) {
+            prop_assert_eq!(exact(&bytes, |r| r.u64()), postcard::from_bytes::<u64>(&bytes).ok().filter(|_| postcard::take_from_bytes::<u64>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
+            prop_assert_eq!(exact(&bytes, |r| r.u32()), postcard::from_bytes::<u32>(&bytes).ok().filter(|_| postcard::take_from_bytes::<u32>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
+            prop_assert_eq!(exact(&bytes, |r| r.i64()), postcard::from_bytes::<i64>(&bytes).ok().filter(|_| postcard::take_from_bytes::<i64>(&bytes).is_ok_and(|(_, r)| r.is_empty())));
+        }
+    }
+
+    #[test]
+    fn lengths() {
+        for v in [0u64, 1, 127, 128, 16383, 16384, u64::MAX] {
+            let mut out = Vec::new();
+            put_u64(&mut out, v);
+            assert_eq!(out.len(), varint_len(v), "{v}");
+        }
+    }
+}

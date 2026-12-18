@@ -9,6 +9,7 @@
 //! - [`ids`]: method IDs and abort codes;
 //! - [`payload`]: postcard payloads and the fingerprint of parameters;
 //! - [`stream`]: waiting on a byte stream, spin first, then block;
+//! - [`wire`]: the data format of postcard without serde, for generated code;
 //! - `api` (feature `api`): the model of `api.json`.
 
 #[cfg(any(feature = "api", test))]
@@ -17,3 +18,4 @@ pub mod frame;
 pub mod ids;
 pub mod payload;
 pub mod stream;
+pub mod wire;
