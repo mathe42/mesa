@@ -25,7 +25,11 @@ CREATE TABLE todos (
   due      INTEGER,
   created  INTEGER NOT NULL
 );
-CREATE INDEX todos_by_list ON todos (list_id, done, created);
+-- As Mesa's `by_list` with `include(title, priority, due)` (ADR 0020).
+-- SQLite has no INCLUDE: the fields follow as key columns, which does not
+-- change the order (`created` is unique); `id` is the rowid, in every
+-- index. `open_todos` uses it as a covering index.
+CREATE INDEX todos_by_list ON todos (list_id, done, created, title, priority, due);
 ";
 
 pub const GET_TODO: &str =

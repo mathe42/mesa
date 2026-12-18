@@ -23,7 +23,9 @@ CREATE TABLE todos (
   due      bigint,
   created  bigint   NOT NULL
 );
-CREATE INDEX todos_by_list ON todos (list_id, done, created);
+-- As Mesa's `by_list` with `include(title, priority, due)` (ADR 0020):
+-- `open_todos` reads the index only (Index Only Scan after VACUUM).
+CREATE INDEX todos_by_list ON todos (list_id, done, created) INCLUDE (id, title, priority, due);
 CREATE TABLE bench_keys_todo  (n integer PRIMARY KEY, id bigint NOT NULL);
 CREATE TABLE bench_keys_small (n integer PRIMARY KEY, id bigint NOT NULL);
 CREATE TABLE bench_keys_large (n integer PRIMARY KEY, id bigint NOT NULL);

@@ -13,7 +13,12 @@
 //!   with the read transaction kept between calls by reset/renew
 //!   (`Dispatcher::call_in`, ADR 0019; feature `slot`);
 //! - `leer_socket`, `leer_socket_nospin`: the empty call over the socket
-//!   to the release server, with and without the spin before blocking.
+//!   to the release server, with and without the spin before blocking;
+//! - `schreiben_<txn>`: a transaction through the generated client in this
+//!   process, with synchronous commit, on a fresh copy of the store
+//!   (ADR 0020): `add_todo` in a small list, `set_done` that moves the
+//!   index entry, `rename_todo` that rewrites the entry value of `include`,
+//!   `delete_todo`.
 //!
 //! `<fall>` is `get_todo`, `open_todos_klein` or `open_todos_gross`.
 //! Prints `series calls ns_per_call` per series. The same program counts
@@ -52,6 +57,12 @@ const IN_PROCESS: [&str; 10] = [
     "verbindung_open_todos_gross",
 ];
 const SOCKET: [&str; 2] = ["leer_socket", "leer_socket_nospin"];
+const WRITE: [&str; 4] = [
+    "schreiben_add_todo",
+    "schreiben_set_done",
+    "schreiben_rename_todo",
+    "schreiben_delete_todo",
+];
 
 /// A method ID that no operation has: the dispatcher answers
 /// `UnknownMethod` without touching the store.
@@ -117,6 +128,7 @@ fn main() -> std::process::ExitCode {
             .iter()
             .chain(&IN_PROCESS)
             .chain(&SOCKET)
+            .chain(&WRITE)
             .copied()
             .collect();
         let series: Vec<String> = match args.get("series") {
@@ -236,6 +248,10 @@ fn main() -> std::process::ExitCode {
             let ns = socket_series(&args, &data, calls, blocking)?;
             report(s, ns);
         }
+        for s in wanted(&WRITE) {
+            let ns = write_series(&data, calls, s)?;
+            report(s, ns);
+        }
         Ok(())
     })
 }
@@ -266,4 +282,93 @@ fn socket_series(
         black_box(exchange.exchange(&empty).map_err(|e| e.to_string())?);
         Ok(())
     })
+}
+
+/// A write series on a fresh copy of the store, removed afterwards. Each
+/// call is one transaction with its own request ID and a synchronous
+/// commit; `delete_todo` takes each todo once.
+fn write_series(data: &Prepared, calls: usize, series: &str) -> Result<f64, String> {
+    let dir = std::env::temp_dir().join(format!("mesa-bench-schreiben-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::copy(data.mesa_dir().join("data.mdb"), dir.join("data.mdb"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let result = (|| {
+        let store = Store::open(
+            &dir,
+            MAP_SIZE,
+            &<todo_server::Server as Service>::SPEC,
+            SystemClock,
+            IdKeys::Random,
+        )
+        .map_err(|e| e.to_string())?;
+        let (dispatcher, writer) = mesa_runtime::Dispatcher::<todo_server::Server>::start(
+            store,
+            mesa_runtime::DEFAULT_MAX_REQUEST,
+        );
+        let client = todo_client::TodoClient::with_exchange(mesa::InProcess(dispatcher));
+        let mut n = 0u64;
+        let mut request = || {
+            n += 1;
+            let mut b = [0u8; 16];
+            b[0] = 0xC3;
+            b[8..].copy_from_slice(&n.to_be_bytes());
+            RequestId(b)
+        };
+        let mut done: std::collections::HashMap<u64, bool> = data
+            .rows()?
+            .into_iter()
+            .map(|(_, r)| (r.id, r.done))
+            .collect();
+        let lists = &data.keys.small;
+        let mut next_list = 0usize;
+        let mut to_delete = data.keys.todos.iter().copied();
+        let mut renamed = 0u64;
+        let ns = match series {
+            "schreiben_add_todo" => time(calls, &data.keys.todos, |_| {
+                next_list = (next_list + 1) % lists.len();
+                let list = todo_client::ListsId(lists[next_list]);
+                client
+                    .add_todo(
+                        request(),
+                        list,
+                        "Neue Aufgabe für morgen",
+                        todo_client::Priority::Normal,
+                        None,
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })?,
+            "schreiben_set_done" => time(calls, &data.keys.todos, |k| {
+                let d = done.get_mut(&k).ok_or("unbekannte Aufgabe")?;
+                *d = !*d;
+                client
+                    .set_done(request(), todo_client::TodosId(k), *d)
+                    .map_err(|e| e.to_string())
+            })?,
+            "schreiben_rename_todo" => time(calls, &data.keys.todos, |k| {
+                renamed += 1;
+                client
+                    .rename_todo(
+                        request(),
+                        todo_client::TodosId(k),
+                        &format!("Umbenannt {renamed}"),
+                    )
+                    .map_err(|e| e.to_string())
+            })?,
+            _ => time(calls, &data.keys.todos, |_| {
+                let k = to_delete.next().ok_or("keine Aufgabe mehr zum Löschen")?;
+                client
+                    .delete_todo(request(), todo_client::TodosId(k))
+                    .map_err(|e| e.to_string())
+            })?,
+        };
+        drop(client);
+        writer
+            .join()
+            .map_err(|_| "der Schreibthread ist abgestürzt".to_string())?;
+        Ok(ns)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }

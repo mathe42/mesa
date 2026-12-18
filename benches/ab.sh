@@ -7,9 +7,11 @@
 # The new side is the committed state (HEAD, clean working tree). The old
 # side is <alter-commit>, unpacked under target/ab/old with the benches/ of
 # HEAD, built without the feature `spin`; so both sides run the same
-# harness. Both use the data set prepared here. RUNS times, alternating
-# which side goes first: criterion (mesa_socket, mesa_inproc, sqlite) and
-# bench-load (the new side also with mesa_socket_nospin). At the end
+# harness. Each side prepares the same data set with its own code, because
+# the storage format may differ (ADR 0020). RUNS times, alternating which
+# side goes first: criterion (mesa_socket, mesa_inproc, sqlite), bench-load
+# (the new side also with mesa_socket_nospin) and the write series of
+# bench-stages (WRITE_CALLS transactions each, on a fresh copy). At the end
 # bench-compare writes compare.md.
 #
 # The numbers are comparisons between the two states in the same session,
@@ -21,7 +23,7 @@
 #
 # Environment: RUNS (3), SIZE (full), OLD_SPIN, BENCH_ARGS (criterion, default
 # "--warm-up-time 2 --measurement-time 4"), LOAD_ARGS (bench-load, default
-# "--warmup 3 --secs 6").
+# "--warmup 3 --secs 6"), WRITE_CALLS (2000).
 set -euo pipefail
 
 OLD="${1:?Aufruf: benches/ab.sh <alter-commit> <ergebnisverzeichnis>}"
@@ -30,6 +32,7 @@ RUNS="${RUNS:-3}"
 SIZE="${SIZE:-full}"
 BENCH_ARGS="${BENCH_ARGS:---warm-up-time 2 --measurement-time 4}"
 LOAD_ARGS="${LOAD_ARGS:---warmup 3 --secs 6}"
+WRITE_CALLS="${WRITE_CALLS:-2000}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXE=""
@@ -75,9 +78,16 @@ echo "== Bauen: neu"
 build "$ROOT" ""
 
 echo "== Daten"
+# Each side prepares its own copy with its own code: the storage format
+# may differ between the states (ADR 0020). The content is the same.
 "$ROOT/target/release/bench-prepare$EXE" --size "$SIZE"
-DATA="$ROOT/target/bench/$SIZE"
-if [ "$WINDOWS" = 1 ]; then DATA="$(cd "$DATA" && pwd -W)"; fi
+DATA_B="$ROOT/target/bench/$SIZE"
+DATA_A="$ROOT/target/bench/ab-old-$SIZE"
+"$OLD_ROOT/target/release/bench-prepare$EXE" --size "$SIZE" --dir "$DATA_A"
+if [ "$WINDOWS" = 1 ]; then
+  DATA_A="$(cd "$DATA_A" && pwd -W)"
+  DATA_B="$(cd "$DATA_B" && pwd -W)"
+fi
 
 # The state of the machine: power plan, mains power, load and clock.
 machine() {
@@ -135,7 +145,8 @@ measure() { # <side: a|b> <root> <run>
   if [ "$side" = b ] || [ "$OLD_HAS_SPIN" = 1 ]; then
     systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"
   fi
-  local R="$OUT/$side/run$i"
+  local R="$OUT/$side/run$i" DATA="$DATA_B"
+  if [ "$side" = a ]; then DATA="$DATA_A"; fi
   mkdir -p "$R"
   echo "== Lauf $i, Seite $side: criterion"
   rm -rf "$root/target/criterion"
@@ -151,6 +162,10 @@ measure() { # <side: a|b> <root> <run>
   # shellcheck disable=SC2086
   "$root/target/release/bench-load$EXE" --size "$SIZE" --dir "$DATA" --systems "$systems" $LOAD_ARGS \
     | tee "$R/load.tsv"
+  echo "== Lauf $i, Seite $side: Schreiben (bench-stages)"
+  "$root/target/release/bench-stages$EXE" --size "$SIZE" --dir "$DATA" --calls "$WRITE_CALLS" \
+    --series schreiben_add_todo,schreiben_set_done,schreiben_rename_todo,schreiben_delete_todo \
+    | tee "$R/write.tsv"
 }
 
 for i in $(seq 1 "$RUNS"); do

@@ -1,6 +1,7 @@
 //! Compares two states measured by `ab.sh` in one session (ADR 0017):
 //! `<dir>/a/runN` (the older state) and `<dir>/b/runN` (the newer), each
-//! with `criterion/` and `load.tsv`. Prints Markdown tables with the
+//! with `criterion/`, `load.tsv` and, from O3 on, `write.tsv` (the write
+//! series of `bench-stages`, ADR 0020). Prints Markdown tables with the
 //! median over the runs of each side and the ratio new / old, and checks
 //! the acceptance criteria of O1.
 //!
@@ -220,6 +221,8 @@ fn main() -> std::process::ExitCode {
         }
         println!();
 
+        write_table(&a_runs, &b_runs)?;
+
         // The criteria of O1 compare a state before O1 (no spin on the old
         // side); for later states the ADR of the step names its own.
         if a.keys().any(|k| k.0 == "mesa_socket_nospin") {
@@ -288,4 +291,75 @@ fn main() -> std::process::ExitCode {
         }
         Ok(())
     })
+}
+
+/// The ns per call of each write series in one run, if it was measured.
+fn writes(run: &Path) -> Result<BTreeMap<String, f64>, String> {
+    let file = run.join("write.tsv");
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if let [series, _, ns] = cols[..] {
+            let ns: f64 = ns
+                .trim()
+                .parse()
+                .map_err(|_| format!("{}: `{line}`", file.display()))?;
+            out.insert(series.to_string(), ns);
+        }
+    }
+    Ok(out)
+}
+
+/// The write series (ADR 0020): latency per transaction with synchronous
+/// commit, and the throughput of the new side relative to the old.
+fn write_table(a_runs: &[PathBuf], b_runs: &[PathBuf]) -> Result<(), String> {
+    let (a, b) = (
+        a_runs
+            .iter()
+            .map(|r| writes(r))
+            .collect::<Result<Vec<_>, _>>()?,
+        b_runs
+            .iter()
+            .map(|r| writes(r))
+            .collect::<Result<Vec<_>, _>>()?,
+    );
+    let mut series: Vec<&String> = b.iter().flat_map(|m| m.keys()).collect();
+    series.sort();
+    series.dedup();
+    if series.is_empty() {
+        return Ok(());
+    }
+    println!("### Schreiben (bench-stages, ADR 0020)");
+    println!();
+    println!(
+        "Median über die Läufe, µs je Transaktion mit synchronem Commit, im selben Prozess. \
+         Durchsatz neu / alt = alt / neu; die Schreibhypothese der Etappe verlangt mindestens 0,80."
+    );
+    println!();
+    println!("| Reihe | alt | neu | Durchsatz neu / alt | |");
+    println!("| --- | ---: | ---: | ---: | --- |");
+    for s in series {
+        let side = |runs: &[BTreeMap<String, f64>]| {
+            median(
+                &runs
+                    .iter()
+                    .filter_map(|m| m.get(s))
+                    .map(|ns| ns / 1000.0)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (old, new) = (side(&a), side(&b));
+        println!(
+            "| {s} | {} | {} | {} | {} |",
+            fmt(old, 1),
+            fmt(new, 1),
+            fmt(old / new, 2),
+            verdict(old / new >= 0.80)
+        );
+    }
+    println!();
+    Ok(())
 }
