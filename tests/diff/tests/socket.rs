@@ -21,7 +21,7 @@ use mesa_diff::{Run, create_store, repo_root, step};
 use mesa_proto::frame::{ErrorCode, RESPONSE_HEADER_LEN, RequestHeader, ResponseHeader, Status};
 use mesa_runtime::DEFAULT_SPIN;
 use proptest::prelude::*;
-use todo_client::{Priority, RequestId, SocketExchange, TodoClient};
+use todo_client::{Priority, RequestId, ShmExchange, SocketExchange, TodoClient};
 
 const TIME: i64 = 1_700_000_000_000_000;
 
@@ -110,6 +110,24 @@ proptest! {
         let (_server, socket) = fixed_clock_server(dir.path(), server_spins);
         let spin = if client_spins { DEFAULT_SPIN } else { Duration::ZERO };
         let client = TodoClient::with_exchange(SocketExchange::with_spin(&socket, spin));
+        let mut run = Run::new(client, ManualClock::new(TIME));
+        for s in &steps {
+            run.step(s);
+        }
+    }
+
+    /// The same over shared memory (ADR 0022), with and without the spin
+    /// on either side.
+    #[test]
+    fn over_shared_memory_matches_the_reference(
+        steps in prop::collection::vec(step(false), 1..60),
+        server_spins: bool,
+        client_spins: bool,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, socket) = fixed_clock_server(dir.path(), server_spins);
+        let spin = if client_spins { DEFAULT_SPIN } else { Duration::ZERO };
+        let client = TodoClient::with_exchange(ShmExchange::with_spin(&socket, spin));
         let mut run = Run::new(client, ManualClock::new(TIME));
         for s in &steps {
             run.step(s);

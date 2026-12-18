@@ -376,6 +376,7 @@ name = "mesa-client"
 version = "0.1.0"
 dependencies = [
  "mesa-proto",
+ "mesa-shm",
  "serde",
  "tempfile",
  "uds_windows",

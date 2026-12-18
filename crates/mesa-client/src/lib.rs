@@ -4,8 +4,9 @@
 //! operation that encodes its arguments, calls [`Client::query_one`],
 //! [`Client::query_seq`] or [`Client::txn`] with the method ID, and gets
 //! typed results and errors back. The bytes travel over an [`Exchange`]:
-//! a Unix socket ([`SocketExchange`]) or anything else that turns a request
-//! frame into a response frame, such as a server in the same process.
+//! a Unix socket ([`SocketExchange`]), shared memory next to it
+//! ([`ShmExchange`]) or anything else that turns a request frame into a
+//! response frame, such as a server in the same process.
 
 use std::fmt;
 use std::io;
@@ -181,6 +182,174 @@ impl Exchange for SocketExchange {
                     *guard = None;
                 } else if conn.buf.len() > BUFFER {
                     conn.buf = vec![0; BUFFER];
+                }
+                Ok(result)
+            }
+            Err(e) => {
+                *guard = None;
+                Err(e)
+            }
+        }
+    }
+}
+
+/// A connection over shared memory (`spec/protocol.md`, section 7;
+/// ADR 0022): the Unix socket at `path` sets it up, and the frames go
+/// through a segment of the server's. Chosen explicitly: a server that does
+/// not offer shared memory is an error, never a silent fall-back to the
+/// plain socket (ADR 0011). Linux and Windows only.
+///
+/// Opened on first use and opened again after an error. One call at a
+/// time; the lock serialises them. Before it sleeps, the client spins for
+/// a budget ([`DEFAULT_SPIN`] unless set with [`ShmExchange::with_spin`]);
+/// zero sleeps at once and is woken over the socket.
+pub struct ShmExchange {
+    path: PathBuf,
+    spin: Duration,
+    conn: Mutex<Option<ShmConn>>,
+}
+
+/// An open connection with its segment and buffers.
+struct ShmConn {
+    stream: UnixStream,
+    end: mesa_shm::ClientEnd<mesa_shm::Segment>,
+    buf: Vec<u8>,
+    request: Vec<u8>,
+}
+
+impl Drop for ShmConn {
+    fn drop(&mut self) {
+        use mesa_shm::Bell;
+        if self.end.close() {
+            let _ = mesa_shm::SocketBell::new(&self.stream).ring();
+        }
+    }
+}
+
+impl ShmExchange {
+    /// Does not connect yet: the first call does. Spins for
+    /// [`DEFAULT_SPIN`] before sleeping.
+    pub fn new(path: impl AsRef<Path>) -> ShmExchange {
+        ShmExchange::with_spin(path, DEFAULT_SPIN)
+    }
+
+    /// Like [`ShmExchange::new`], with another spin budget; zero never
+    /// spins.
+    pub fn with_spin(path: impl AsRef<Path>, spin: Duration) -> ShmExchange {
+        ShmExchange {
+            path: path.as_ref().to_path_buf(),
+            spin,
+            conn: Mutex::new(None),
+        }
+    }
+
+    fn connect(&self) -> io::Result<ShmConn> {
+        let stream = UnixStream::connect(&self.path)?;
+        let end = mesa_shm::connect(&stream)?;
+        Ok(ShmConn {
+            stream,
+            end,
+            buf: Vec::with_capacity(BUFFER),
+            request: Vec::with_capacity(256),
+        })
+    }
+
+    /// Sends the request in `conn.request` and copies the response into
+    /// `conn.buf`; its length and whether the server ends the connection.
+    fn round_trip(&self, conn: &mut ShmConn) -> io::Result<(usize, bool)> {
+        use mesa_shm::{Bell, Incoming, SocketBell};
+        let mut bell = SocketBell::new(&conn.stream);
+        let sent = conn.end.send(&conn.request);
+        if sent.ring {
+            bell.ring()?;
+        }
+        if sent.on_socket {
+            mesa_shm::write_frame(&conn.stream, &conn.request)?;
+        }
+        let incoming = conn.end.wait(self.spin, &mut bell)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "der Server beendete die Verbindung",
+            )
+        })?;
+        let header = match incoming {
+            Incoming::Slot(len) => {
+                conn.end.read_response(len, &mut conn.buf);
+                let head = conn
+                    .buf
+                    .first_chunk::<RESPONSE_HEADER_LEN>()
+                    .ok_or_else(|| bad("die Antwort ist kürzer als ihr Kopf"))?;
+                let header = decode_header(head)?;
+                if RESPONSE_HEADER_LEN + header.len as usize != conn.buf.len() {
+                    return Err(bad("die Länge der Antwort passt nicht zu ihrem Kopf"));
+                }
+                header
+            }
+            Incoming::OnSocket => {
+                conn.buf.clear();
+                conn.buf.resize(RESPONSE_HEADER_LEN, 0);
+                mesa_shm::read_frame_start(&conn.stream, &mut conn.buf)?;
+                let head = conn
+                    .buf
+                    .first_chunk::<RESPONSE_HEADER_LEN>()
+                    .expect("a whole header");
+                let header = decode_header(head)?;
+                conn.buf
+                    .resize(RESPONSE_HEADER_LEN + header.len as usize, 0);
+                mesa_shm::read_frame_rest(&conn.stream, &mut conn.buf[RESPONSE_HEADER_LEN..])?;
+                header
+            }
+        };
+        let finished = header.status == Status::Error
+            && matches!(
+                ErrorCode::from_code(header.code),
+                Some(ErrorCode::BadHeader | ErrorCode::LimitExceeded)
+            );
+        Ok((conn.buf.len(), finished))
+    }
+}
+
+fn bad(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
+
+/// Decodes a response header and checks its length against the client's
+/// limit.
+fn decode_header(head: &[u8; RESPONSE_HEADER_LEN]) -> io::Result<ResponseHeader> {
+    let header = ResponseHeader::decode(head)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    if header.len > MAX_RESPONSE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "die Antwort hat {} Bytes, der Client nimmt höchstens {MAX_RESPONSE}",
+                header.len
+            ),
+        ));
+    }
+    Ok(header)
+}
+
+impl Exchange for ShmExchange {
+    fn exchange<R>(
+        &self,
+        request: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+        response: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
+        let mut guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let conn = match guard.as_mut() {
+            Some(conn) => conn,
+            None => guard.insert(self.connect()?),
+        };
+        conn.request.clear();
+        request(&mut conn.request)?;
+        match self.round_trip(conn) {
+            Ok((total, finished)) => {
+                let result = response(&conn.buf[..total]);
+                if finished {
+                    *guard = None;
+                } else if conn.buf.capacity() > 4 * BUFFER {
+                    conn.buf = Vec::with_capacity(BUFFER);
                 }
                 Ok(result)
             }

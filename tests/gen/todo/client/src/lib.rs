@@ -11,7 +11,7 @@ use mesa_client::wire::{self, Reader, Wire};
 use mesa_client::{Aborts, Client};
 use serde::{Deserialize, Serialize};
 pub use mesa_client::{
-    Error, ErrorCode, Exchange, NoAbort, RequestId, Rows, SocketExchange,
+    Error, ErrorCode, Exchange, NoAbort, RequestId, Rows, ShmExchange, SocketExchange,
 };
 
 /// The method IDs (`spec/protocol.md`, section 3.1).

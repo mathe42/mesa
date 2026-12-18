@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mesa_client::{
-    Aborts, Client, DEFAULT_SPIN, Error, Exchange, NoAbort, RequestId, Rows, SocketExchange,
+    Aborts, Client, DEFAULT_SPIN, Error, Exchange, NoAbort, RequestId, Rows, ShmExchange,
+    SocketExchange,
 };
 use mesa_proto::frame::{ErrorCode, FLAG_TRUNCATED, REQUEST_HEADER_LEN, RequestHeader, Response};
 use mesa_proto::ids::abort_code;
@@ -245,4 +246,27 @@ fn a_missing_server_is_an_io_error() {
         c.query_one::<_, u64>(OPEN, &()),
         Err(Error::Io(_))
     ));
+}
+
+/// Shared memory is asked for explicitly: a server that does not offer it
+/// is an error, and the client does not fall back to the plain socket
+/// (ADR 0011, ADR 0022).
+#[test]
+fn shared_memory_without_a_server_that_offers_it_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("c.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let seen = std::thread::spawn(move || {
+        // An old server: reads the first bytes, sees no MESA, closes.
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut first = [0u8; 8];
+        conn.read_exact(&mut first).unwrap();
+        first
+    });
+    let c = Client::new(ShmExchange::new(&path));
+    match c.query_one::<_, u64>(OPEN, &()) {
+        Err(Error::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(&seen.join().unwrap(), b"MSHM\x00\x01\x00\x00");
 }

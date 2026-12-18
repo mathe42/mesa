@@ -28,7 +28,9 @@ use mesa_client::Exchange;
 use mesa_clock::ManualClock;
 use mesa_proto::frame::{RESPONSE_HEADER_LEN, RequestId, ResponseHeader, Status};
 use mesa_runtime::{IdKeys, Store, index_entries, table_rows, unique_entries};
-use todo_client::{Error, ListsId, Priority, SocketExchange, TodoClient, TodosId, method as m};
+use todo_client::{
+    Error, ListsId, Priority, ShmExchange, SocketExchange, TodoClient, TodosId, method as m,
+};
 use todo_server::{
     Dbs, ListsRow, TodosRow, lists_by_title_key, lists_by_title_value, todos_by_list_key,
     todos_by_list_value,
@@ -152,15 +154,15 @@ impl Journal {
     }
 }
 
-/// A socket exchange that records every frame.
-struct Recording {
-    inner: SocketExchange,
+/// An exchange that records every frame.
+struct Recording<E> {
+    inner: E,
     log: Arc<Log>,
 }
 
 type Log = Mutex<Vec<(Vec<u8>, Option<Vec<u8>>)>>;
 
-impl Exchange for Recording {
+impl<E: Exchange> Exchange for Recording<E> {
     fn exchange<R>(
         &self,
         request: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>,
@@ -220,10 +222,40 @@ fn thread_load(
     limit: Duration,
 ) -> Vec<Entry> {
     let log = Arc::new(Log::default());
-    let client = TodoClient::with_exchange(Recording {
-        inner: SocketExchange::new(socket),
-        log: Arc::clone(&log),
-    });
+    // Every other thread over shared memory (ADR 0022): a killed server
+    // must end those calls too, and their requests are checked the same.
+    if thread % 2 == 1 {
+        let client = TodoClient::with_exchange(Recording {
+            inner: ShmExchange::new(socket),
+            log: Arc::clone(&log),
+        });
+        drive(client, round, thread, stop, limit);
+    } else {
+        let client = TodoClient::with_exchange(Recording {
+            inner: SocketExchange::new(socket),
+            log: Arc::clone(&log),
+        });
+        drive(client, round, thread, stop, limit);
+    }
+    let log = std::mem::take(&mut *log.lock().unwrap());
+    log.into_iter()
+        .map(|(request, response)| Entry {
+            round,
+            thread,
+            request,
+            response,
+        })
+        .collect()
+}
+
+/// The random writes of [`thread_load`] through `client`.
+fn drive<E: Exchange>(
+    client: TodoClient<E>,
+    round: u32,
+    thread: u32,
+    stop: &AtomicBool,
+    limit: Duration,
+) {
     let mut rng = Rng(seed(round, thread));
     let mut lists: Vec<ListsId> = Vec::new();
     let mut todos: Vec<(ListsId, TodosId)> = Vec::new();
@@ -295,16 +327,6 @@ fn thread_load(
             break;
         }
     }
-    drop(client);
-    let log = std::mem::take(&mut *log.lock().unwrap());
-    log.into_iter()
-        .map(|(request, response)| Entry {
-            round,
-            thread,
-            request,
-            response,
-        })
-        .collect()
 }
 
 /// Runs `threads` load threads against `socket` until the connection

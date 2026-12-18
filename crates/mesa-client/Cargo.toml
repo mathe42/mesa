@@ -1,12 +1,13 @@
 [package]
 name = "mesa-client"
-description = "Runtime of generated Mesa clients: framing, the socket connection and typed errors"
+description = "Runtime of generated Mesa clients: framing, the socket connection, shared memory and typed errors"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
 mesa-proto.workspace = true
+mesa-shm.workspace = true
 serde.workspace = true
 
 [target.'cfg(windows)'.dependencies]
