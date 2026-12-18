@@ -30,6 +30,11 @@ lmdb-master-sys = "=0.2.6"
 getrandom = "0.4"
 tempfile = "3"
 uds_windows = "1.2"
+# The segment of mesa-shm (ADR 0022, E2): on Linux memfd, seals, mmap and
+# SCM_RIGHTS; on Windows a section of the paging file. Both were already in
+# the graph through tempfile and uds_windows.
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "mm", "net"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

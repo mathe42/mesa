@@ -7,8 +7,17 @@ publish.workspace = true
 
 [dependencies]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+uds_windows.workspace = true
+getrandom.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
 
 # The model of the wake-up protocol, only with `--cfg loom` (ADR 0022, E2);
 # never part of a normal build.

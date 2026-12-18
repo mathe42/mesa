@@ -459,6 +459,7 @@ dependencies = [
  "mesa-lmdb",
  "mesa-proto",
  "mesa-ref",
+ "mesa-shm",
  "mesa-syntax",
  "proptest",
  "serde",
@@ -470,8 +471,13 @@ dependencies = [
 name = "mesa-shm"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "loom",
  "proptest",
+ "rustix",
+ "tempfile",
+ "uds_windows",
+ "windows-sys",
 ]
 
 [[package]]
