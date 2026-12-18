@@ -55,8 +55,13 @@ echo "== Alter Stand $OLD_COMMIT nach $OLD_ROOT"
 rm -rf "$OLD_ROOT"
 mkdir -p "$OLD_ROOT"
 git archive "$OLD_COMMIT" | tar -x -C "$OLD_ROOT"
-rm -rf "$OLD_ROOT/benches"
-git archive HEAD benches | tar -x -C "$OLD_ROOT"
+# OLD_HARNESS=old: the old side keeps its own benches/, for a change of
+# the harness's API (ADR 0021: the trait Exchange). The default measures
+# both sides with the harness of HEAD.
+if [ "${OLD_HARNESS:-new}" = new ]; then
+  rm -rf "$OLD_ROOT/benches"
+  git archive HEAD benches | tar -x -C "$OLD_ROOT"
+fi
 
 build() { # <root> <features of benches>
   (cd "$1" && cargo build --release -q -p mesa-cli \
@@ -123,6 +128,7 @@ machine() {
     echo "Alt: $OLD_COMMIT (benches/ von neu, Features: $OLD_FEATURES)"
   fi
   echo "Neu: $NEW_COMMIT"
+  echo "Messgeschirr des alten Stands: ${OLD_HARNESS:-new}"
   echo "Läufe: $RUNS, abwechselnd; criterion: $BENCH_ARGS; bench-load: $LOAD_ARGS"
   echo "System: $(uname -a)"
   if [ "$WINDOWS" = 1 ]; then
