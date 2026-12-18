@@ -1,6 +1,6 @@
 # 0020 – Optimierungsphase, Etappe O3: abdeckender Index, Formatversion 2, Schreibmessung
 
-**Status:** Entwurf (Plan freigegeben am 2026-12-18 mit den Empfehlungen E1–E11 und dem Zusatzwunsch W1; Bau läuft)  
+**Status:** Entwurf (Plan freigegeben am 2026-12-18 mit den Empfehlungen E1–E11 und dem Zusatzwunsch W1; gebaut, A/B-Messung unter Windows und CI-Grundlinie stehen aus; Befunde B1–B8 warten auf Bestätigung)  
 **Datum:** 2026-12-18  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 5, 7, 10 und 11; Bauplan v0.13, Sekundärindizes mit `include` und Schreibhypothese (nur gelesen); ADR 0002, 0013, 0016, 0017, 0018 und 0019
 
@@ -98,7 +98,38 @@ Außerdem: `data.mdb` des vollen Datensatzes höchstens +45 %; Differentialtest 
 
 ## Befunde beim Bau
 
-(folgen)
+Befehle je Aufruf in diesem Abschnitt: Valgrind 3.24 im Container `mesa-bench:s6`, kleiner Datensatz, `benches/instructions.sh`, jeder Stand frisch übersetzt. Diese Umgebung liegt 2–10 % unter der CI; maßgeblich sind die Verhältnisse. „Vorher“ ist `main` bei c7437d8 (nach O2b) mit dem Messprogramm von O3.
+
+- **B1 – Warnungen gab es noch nicht.** `Diagnostic` hat jetzt eine Stufe. Warnungen kommen nur für ein fehlerfreies Programm, auf stderr als `warning[…]`, und `check`, `explain` und `build` enden trotzdem erfolgreich. Warnfälle liegen unter `tests/warn/`; der Test, der jedem Code einen Fall abverlangt, nimmt für Warncodes einen Warnfall. Die Regel von M2501 ist die einfachste ehrliche: eine Abfrage ohne Filter über einen Index, kein `str`-Feld des Indexschlüssels im Record, mindestens ein Record-Feld außerhalb von Zeilenschlüssel, Indexschlüssel und `include` (`spec/diagnostics.md`).
+- **B2 – Generator vor der Laufzeit.** Bis Formatversion 2 in der Laufzeit stand, schrieb der Generator `IndexOnly` als `PrefixScan` mit `FetchRow` (gleiches Ergebnis). Das galt nur zwischen zwei Commits; jetzt liest `IndexOnly` nur den Index.
+- **B3 – Teile des Indexschlüssels vor dem gebrauchten Feld** werden mit `KeyReader` gelesen, auch die des Präfixes (`list_id`). Das kostet etwa 15 Befehle je Zeile; ein `str` davor wird mit `KeyReader::skip_str` übersprungen.
+- **B4 – Die Vorschläge aus O2b:**
+  - Längen-varint eines Scans auf dem Stack statt in einem `Vec`: `im_prozess_open_todos_gross` 1 507 355 → 1 506 209, `klein` 22 117 → 21 979 (etwa 140 Befehle je Scan).
+  - Vorbelegen des Antwortpuffers nach dem ersten Record: gross −0,24 %, klein ±0, im Rauschen des Codelayouts; zurückgenommen.
+  - Indexschlüssel → `u64` → Bytes → Schlüssel: Bei `IndexOnly` entfällt das Holen ganz; die übrigen Scans (`all_lists`, `urgent_todos`) sind nicht im Benchmark. Nicht gebaut.
+  - `KeyBuf` auf dem Heap: eine Allokation je Abfrage mit Index, nicht je Zeile. Beim Umbau nicht angefallen, nicht gebaut.
+- **B5 – Der handgeschriebene Dienst der Laufzeittests** (S3) prüft seine Konstanten gegen `todo.mesa`. Er pflegt jetzt ebenfalls die Werte von `by_list`; der Eintragswert ist eine Zeile aus den drei `include`-Feldern.
+- **B6 – Das Fixture aus O2b** (`tests/diff/fixtures/heed-0.23`, Formatversion 1) dient als echte alte Datenbank: Der Kompatibilitätstest migriert es und vergleicht den Inhalt mit `expected.txt`; ein eigenes Fixture war nicht nötig. Der Absturztest der Migration (60 000 Aufgaben, 12 harte Abbrüche zu verschiedenen Zeitpunkten, Migration etwa 0,5 s) sah je sechsmal Formatversion 1 unverändert und Formatversion 2 vollständig.
+- **B7 – Messskript.** `git archive` setzt die Änderungszeit aller Dateien auf die Commit-Zeit; Cargo hielt dadurch einmal einen alten Bau für aktuell. Die Messungen oben sind mit erzwungenem Neubau wiederholt.
+- **B8 – Stand der Befehlszahlen nach O3** (vorher → nachher):
+
+  | Reihe | vorher | nachher | |
+  | --- | ---: | ---: | ---: |
+  | `im_prozess_open_todos_gross` | 1 499 039 | 905 784 | −39,6 % |
+  | `im_prozess_open_todos_klein` | 22 032 | 14 220 | −35,5 % |
+  | `im_prozess_get_todo` | 4 692 | 4 425 | −5,7 % |
+  | `server_open_todos_gross` | 986 444 | 393 489 | −60,1 % |
+  | `direkt_open_todos_gross` | 1 076 099 | 484 751 | −55,0 % |
+  | `schreiben_add_todo` | 45 498 | 45 816 | +0,7 % |
+  | `schreiben_set_done` | 47 963 | 48 524 | +1,2 % |
+  | `schreiben_rename_todo` | 35 453 | 41 997 | +18,5 % |
+  | `schreiben_delete_todo` | 41 330 | 41 127 | −0,5 % |
+
+  Davon E5 allein: `im_prozess_open_todos_gross` 1 044 869 → 914 971 (−12 %), `get_todo` 4 663 → 4 395 (−5,7 %).
+
+  Gegen die Abnahme in CI-Zahlen gerechnet (Faktor CI/hier vor O3: 1,04 bei gross, 1,07 bei klein, 1,10 bei `get_todo`): gross etwa 940 000 (Ziel ≤ 900 000, **voraussichtlich verfehlt**), klein etwa 15 200 (Ziel ≤ 15 000, **knapp verfehlt**), `get_todo` etwa 4 850 (Ziel ≤ 4 950, erfüllt), Schreiben in den Grenzen. Maßgeblich ist der CI-Lauf.
+
+  Was bei gross je Zeile bleibt (callgrind, im Prozess, etwa 1 800 Befehle): der Client mit `from_utf8` (etwa 250), varints (etwa 245, Server und Client), Allokation und Freigabe des Titels (etwa 370), dazu im Server die Byte-Kopie (etwa 340), die LMDB-Iteration (etwa 200) und die Prüfung des Eintragswerts (etwa 75). Der Rest des Ziels liegt im Client und im Kodierpfad, nicht im Speicher.
 
 ## Ergebnis
 
