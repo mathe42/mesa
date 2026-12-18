@@ -10,6 +10,7 @@ mesa-clock.workspace = true
 mesa-codec.workspace = true
 mesa-proto.workspace = true
 mesa-lmdb.workspace = true
+mesa-shm.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 
@@ -25,6 +26,7 @@ mesa-ref.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 
-# No `unsafe` here: LMDB is reached through `mesa-lmdb` (ADR 0019).
+# No `unsafe` here: LMDB is reached through `mesa-lmdb` (ADR 0019), shared
+# memory through `mesa-shm` (ADR 0022).
 [lints]
 workspace = true

@@ -642,3 +642,262 @@ fn command_line_overrides_the_defaults() {
     assert_eq!(mesa_runtime::parse_size("4096"), Some(4096));
     assert_eq!(mesa_runtime::parse_size("0"), None);
 }
+
+/// A client over shared memory (`spec/protocol.md`, section 7), written
+/// against `mesa-shm` directly.
+struct Shm {
+    stream: mesa_runtime_conn::Stream,
+    end: mesa_shm::ClientEnd<mesa_shm::Segment>,
+    spin: Duration,
+}
+
+impl Shm {
+    fn connect(path: &Path, spin: Duration) -> Shm {
+        let stream = mesa_runtime::connect(path).unwrap();
+        let end = mesa_shm::connect(&stream).unwrap();
+        Shm { stream, end, spin }
+    }
+
+    /// One call; `None` if the server ended the connection.
+    fn call(&mut self, f: &[u8]) -> Option<Response> {
+        use mesa_shm::{Bell, Incoming, SocketBell};
+        let mut bell = SocketBell::new(&self.stream);
+        let sent = self.end.send(f);
+        if sent.ring {
+            bell.ring().ok()?;
+        }
+        if sent.on_socket {
+            mesa_shm::write_frame(&self.stream, f).ok()?;
+        }
+        let mut out = Vec::new();
+        match self.end.wait(self.spin, &mut bell).unwrap()? {
+            Incoming::Slot(len) => self.end.read_response(len, &mut out),
+            Incoming::OnSocket => {
+                out.resize(RESPONSE_HEADER_LEN, 0);
+                mesa_shm::read_frame_start(&self.stream, &mut out).unwrap();
+                let h = ResponseHeader::decode(out[..].try_into().unwrap()).unwrap();
+                out.resize(RESPONSE_HEADER_LEN + h.len as usize, 0);
+                mesa_shm::read_frame_rest(&self.stream, &mut out[RESPONSE_HEADER_LEN..]).unwrap();
+            }
+        }
+        Some(parse(&out))
+    }
+}
+
+impl Drop for Shm {
+    fn drop(&mut self) {
+        if self.end.close() {
+            use mesa_shm::Bell;
+            let _ = mesa_shm::SocketBell::new(&self.stream).ring();
+        }
+    }
+}
+
+fn over_shared_memory(spin: Duration) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = serve_in(dir.path(), spin);
+
+    let mut c = Shm::connect(&sock, spin);
+    let ok = c
+        .call(&frame(CREATE_LIST, rid(1), &payload::encode(&("A",))))
+        .unwrap();
+    assert_eq!(ok.status, Status::Ok);
+    // The same request ID again: the stored answer.
+    let again = c
+        .call(&frame(CREATE_LIST, rid(1), &payload::encode(&("A",))))
+        .unwrap();
+    assert_eq!(again, ok);
+    let abort = c
+        .call(&frame(CREATE_LIST, rid(2), &payload::encode(&("",))))
+        .unwrap();
+    assert_eq!(abort.status, Status::Abort);
+    assert_eq!(abort.code, abort_code("EmptyTitle"));
+    for i in 0..200u8 {
+        let r = c
+            .call(&frame(
+                CREATE_LIST,
+                rid(10 + i),
+                &payload::encode(&(format!("L{i}"),)),
+            ))
+            .unwrap();
+        assert_eq!(r.status, Status::Ok);
+    }
+    // A request larger than the slot goes over the socket and is checked
+    // the same way: the title is too long.
+    let long = "x".repeat(70_000);
+    let r = c
+        .call(&frame(
+            CREATE_LIST,
+            rid(3),
+            &payload::encode(&(long.as_str(),)),
+        ))
+        .unwrap();
+    assert_eq!(error_code(&r), Some(ErrorCode::BadPayload));
+
+    // A session ID other than 0: BadHeader, then the server ends.
+    let mut f = frame(CREATE_LIST, rid(4), &payload::encode(&("B",)));
+    f[19] = 1;
+    let r = c.call(&f).unwrap();
+    assert_eq!(error_code(&r), Some(ErrorCode::BadHeader));
+    assert!(
+        c.call(&frame(CREATE_LIST, rid(5), &payload::encode(&("C",))))
+            .is_none(),
+        "the connection is finished"
+    );
+
+    // Another connection works; neither B nor C was created.
+    let mut c = Shm::connect(&sock, spin);
+    let b = c
+        .call(&frame(CREATE_LIST, rid(4), &payload::encode(&("B",))))
+        .unwrap();
+    assert_eq!(b.status, Status::Ok);
+    // The socket path works next to it.
+    let mut plain = Conn::connect(&sock);
+    let r = plain
+        .call(&frame(CREATE_LIST, rid(5), &payload::encode(&("C",))))
+        .unwrap();
+    assert_eq!(r.status, Status::Ok, "C did not exist yet");
+}
+
+#[test]
+fn over_shared_memory_spinning() {
+    over_shared_memory(mesa_runtime::DEFAULT_SPIN);
+}
+
+#[test]
+fn over_shared_memory_blocking() {
+    over_shared_memory(Duration::ZERO);
+}
+
+/// A payload over the limit, over the socket of a shared-memory
+/// connection: refused unread, then the server ends (section 2.1, case 3).
+#[test]
+fn over_shared_memory_the_limit_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = start(&dir.path().join("data"), 100_000);
+    let sock = dir.path().join("t.sock");
+    let socket = UnixSocket::bind(&sock).unwrap();
+    std::thread::spawn(move || mesa_runtime::serve(&socket, &d, Duration::ZERO));
+    let mut c = Shm::connect(&sock, Duration::ZERO);
+    let long = "x".repeat(120_000);
+    let r = c
+        .call(&frame(
+            CREATE_LIST,
+            rid(1),
+            &payload::encode(&(long.as_str(),)),
+        ))
+        .unwrap();
+    assert_eq!(error_code(&r), Some(ErrorCode::LimitExceeded));
+    assert!(
+        c.call(&frame(CREATE_LIST, rid(2), &payload::encode(&("A",))))
+            .is_none()
+    );
+}
+
+/// A write is visible to the next read of the same connection over shared
+/// memory too (ADR 0019): the read transaction is renewed.
+#[test]
+fn over_shared_memory_a_write_is_seen_by_the_next_read() {
+    for spin in [mesa_runtime::DEFAULT_SPIN, Duration::ZERO] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(
+            &dir.path().join("data"),
+            MAP_SIZE,
+            &SPEC,
+            ManualClock::new(1),
+            IdKeys::Fixed(&keys),
+        )
+        .unwrap();
+        let db = Dbs::new(&store);
+        let list = store.write(|w| create_list(w, &db, "L")).unwrap().unwrap();
+        let todo = store
+            .write(|w| add_todo(w, &db, list, "T", Priority::Normal, None))
+            .unwrap()
+            .unwrap();
+        let d = Dispatcher::<Todo>::start(store, 1 << 20).0;
+        let sock = dir.path().join("t.sock");
+        let socket = UnixSocket::bind(&sock).unwrap();
+        std::thread::spawn(move || mesa_runtime::serve(&socket, &d, spin));
+
+        let mut c = Shm::connect(&sock, spin);
+        let open = |c: &mut Shm| -> usize {
+            let r = c
+                .call(&frame(
+                    OPEN_TODOS,
+                    RequestId::NONE,
+                    &payload::encode(&(list,)),
+                ))
+                .unwrap();
+            assert_eq!(r.status, Status::Ok);
+            payload::decode::<Vec<(u64, String)>>(&r.payload)
+                .unwrap()
+                .len()
+        };
+        assert_eq!(open(&mut c), 1);
+        for i in 0..100u8 {
+            let done = i % 2 == 0;
+            let r = c
+                .call(&frame(
+                    SET_DONE,
+                    rid(i + 1),
+                    &payload::encode(&(todo, done)),
+                ))
+                .unwrap();
+            assert_eq!(r.status, Status::Ok);
+            assert_eq!(open(&mut c), usize::from(!done), "call {i}");
+        }
+    }
+}
+
+/// A hostile client writes random words over its whole segment, with
+/// requests among them; the server neither crashes nor hangs, and serves
+/// other connections all along.
+#[test]
+fn a_hostile_client_over_shared_memory_hurts_nobody_else() {
+    use mesa_shm::Region;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let sock = serve_in(dir.path(), mesa_runtime::DEFAULT_SPIN);
+    for seed in 1..=4u64 {
+        let hostile = Shm::connect(&sock, Duration::ZERO);
+        let words = hostile.end.region().words();
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(200) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let i = (x as usize >> 3) % words.len();
+            let v = match x % 5 {
+                0 => x,
+                1 => x % 300,
+                2 => u64::from_le_bytes(*b"MESA\x00\x01\x00\x00"),
+                3 => u64::MAX,
+                _ => 0,
+            };
+            words[i].store(v, Ordering::Relaxed);
+            // Bump the request number (word 16) now and then.
+            if x % 7 == 0 {
+                words[16].fetch_add(1, Ordering::Release);
+            }
+        }
+        let mut good = Conn::connect(&sock);
+        let r = good
+            .call(&frame(
+                CREATE_LIST,
+                rid(seed as u8),
+                &payload::encode(&(format!("G{seed}"),)),
+            ))
+            .unwrap();
+        assert_eq!(r.status, Status::Ok);
+        let mut good = Shm::connect(&sock, Duration::ZERO);
+        let r = good
+            .call(&frame(
+                CREATE_LIST,
+                rid(100 + seed as u8),
+                &payload::encode(&(format!("H{seed}"),)),
+            ))
+            .unwrap();
+        assert_eq!(r.status, Status::Ok);
+    }
+}

@@ -6,6 +6,10 @@
 //! read (pipelining) are answered one after the other. Each response is
 //! encoded into a reused buffer and written with one call. Before a read
 //! or write blocks, the connection spins for a short budget (ADR 0017).
+//!
+//! A client that begins with `MSHM` instead of a frame asks for shared
+//! memory (`spec/protocol.md`, section 7); the connection then goes on in
+//! [`crate::shm`].
 
 use std::io;
 use std::path::PathBuf;
@@ -99,6 +103,11 @@ impl Input {
         &self.buf[self.start..self.start + len]
     }
 
+    /// How many bytes are buffered and not yet consumed.
+    fn buffered(&self) -> usize {
+        self.end - self.start
+    }
+
     fn consume(&mut self, len: usize) {
         self.start += len;
         if self.start == self.end {
@@ -124,6 +133,26 @@ pub fn serve_connection<S: Service, C: Connection>(
     let mut out = Vec::with_capacity(BUFFER);
     // The read transaction of this connection between its queries.
     let mut slot = ReadSlot::new();
+    // Shared memory: the first four bytes say so (section 7.1).
+    if !input.fill(&mut conn, mesa_shm::MAGIC.len(), &waiting, &mut slot)? {
+        return Ok(());
+    }
+    if input.get(mesa_shm::MAGIC.len()) == mesa_shm::MAGIC {
+        if !input.fill(&mut conn, mesa_shm::HELLO.len(), &waiting, &mut slot)? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let hello: [u8; 8] = input.get(8).try_into().expect("8 bytes");
+        input.consume(8);
+        // The client waits for the reply; anything before it breaks the
+        // protocol, and a transport without a Unix socket has no shared
+        // memory: both end the connection.
+        return match conn.unix_stream() {
+            Some(stream) if input.buffered() == 0 => {
+                crate::shm::serve(stream, &hello, dispatcher, spin)
+            }
+            _ => Ok(()),
+        };
+    }
     loop {
         if !input.fill(&mut conn, REQUEST_HEADER_LEN, &waiting, &mut slot)? {
             return Ok(());

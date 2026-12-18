@@ -24,6 +24,13 @@ pub trait Connection: Read + Write + Send + 'static {
     /// the answer; so the write side is shut first and the unread rest of
     /// the request is drained, for a short time and up to a limit.
     fn finish(&mut self) -> io::Result<()>;
+
+    /// The Unix socket under this connection, for shared memory
+    /// (`spec/protocol.md`, section 7): the handshake, the bell and frames
+    /// that do not fit into a slot. `None` for transports without it.
+    fn unix_stream(&mut self) -> Option<&mut UnixStream> {
+        None
+    }
 }
 
 /// Accepts byte-stream connections.
@@ -127,6 +134,10 @@ const DRAIN_BYTES: usize = 16 << 20;
 impl Connection for UnixStream {
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         UnixStream::set_nonblocking(self, nonblocking)
+    }
+
+    fn unix_stream(&mut self) -> Option<&mut UnixStream> {
+        Some(self)
     }
 
     fn finish(&mut self) -> io::Result<()> {

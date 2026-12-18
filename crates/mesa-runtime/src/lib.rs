@@ -25,6 +25,7 @@ mod dispatch;
 mod error;
 mod server;
 pub mod service;
+mod shm;
 mod store;
 mod transport;
 

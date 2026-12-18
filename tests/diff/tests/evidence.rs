@@ -13,13 +13,16 @@ use mesa_diff::repo_root;
 use serde_json::Value;
 
 /// The Mesa crates the server may depend on: runtime building blocks only;
-/// `mesa-lmdb` is the LMDB binding that replaced heed (ADR 0019).
+/// `mesa-lmdb` is the LMDB binding that replaced heed (ADR 0019),
+/// `mesa-shm` the shared memory of a connection (ADR 0022). Neither parses
+/// nor interprets anything.
 const MESA_ALLOWED: &[&str] = &[
     "mesa-runtime",
     "mesa-codec",
     "mesa-clock",
     "mesa-proto",
     "mesa-lmdb",
+    "mesa-shm",
 ];
 
 /// Crates that would mean the server parses, checks, plans or interprets.
