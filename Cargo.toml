@@ -18,12 +18,15 @@ mesa-runtime = { path = "crates/mesa-runtime" }
 mesa-proto = { path = "crates/mesa-proto" }
 mesa-client = { path = "crates/mesa-client" }
 mesa-codegen = { path = "crates/mesa-codegen" }
+mesa-lmdb = { path = "crates/mesa-lmdb" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proptest = "1.12"
 heed = { version = "0.23", default-features = false }
+# The C library of LMDB, the version heed 0.23.1 used (ADR 0019).
+lmdb-master-sys = "=0.2.6"
 getrandom = "0.4"
 tempfile = "3"
 uds_windows = "1.2"

@@ -552,6 +552,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesa-lmdb"
+version = "0.1.0"
+dependencies = [
+ "lmdb-master-sys",
+ "tempfile",
+]
+
+[[package]]
 name = "mesa-proto"
 version = "0.1.0"
 dependencies = [
