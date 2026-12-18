@@ -19,7 +19,7 @@ use mesa_clock::Clock;
 use mesa_proto::frame::REQUEST_HEADER_LEN;
 use mesa_proto::stream::Waiting;
 
-use crate::dispatch::{Checked, Dispatcher, ReadSlot};
+use crate::dispatch::{Checked, Dispatcher, GroupLimit, ReadSlot};
 use crate::service::Service;
 use crate::transport::{Connection, Transport, UnixSocket};
 use crate::{IdKeys, Migration, RtError, Store};
@@ -37,6 +37,9 @@ pub struct ServerConfig {
     /// How long a connection spins before a read or write blocks; zero
     /// never spins ([`crate::DEFAULT_SPIN`], ADR 0017).
     pub spin: Duration,
+    /// How many transactions one commit may take ([`GroupLimit::DEFAULT`],
+    /// ADR 0023).
+    pub group: GroupLimit,
 }
 
 /// The size of the read buffer of a connection, and of the response
@@ -228,7 +231,8 @@ pub fn run<S: Service, C: Clock>(config: &ServerConfig, clock: C) -> Result<(), 
         IdKeys::Random,
     )
     .map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
-    let (dispatcher, _writer) = Dispatcher::<S>::start(store, config.max_request);
+    let (dispatcher, _writer) =
+        Dispatcher::<S>::start_grouped(store, config.max_request, config.group);
     let socket = UnixSocket::bind(&config.socket)?;
     eprintln!(
         "mesa: bereit auf {} (Daten in {})",
@@ -283,7 +287,8 @@ pub fn migrate<S: Service>(config: &ServerConfig) -> Result<String, String> {
 }
 
 /// The `main` of a generated server: the defaults from `mesa.toml`,
-/// overridden by `--socket`, `--data-dir`, `--map-size` and `--spin-us`.
+/// overridden by `--socket`, `--data-dir`, `--map-size`, `--spin-us`,
+/// `--group-max` and `--group-bytes`.
 /// With `--migrate` it turns the store into the current format version and
 /// ends (`spec/storage.md`, section 8).
 pub fn main<S: Service>(name: &str, defaults: ServerConfig) -> std::process::ExitCode {
@@ -292,15 +297,20 @@ pub fn main<S: Service>(name: &str, defaults: ServerConfig) -> std::process::Exi
     args.retain(|a| a != "--migrate");
     let usage = format!(
         "Aufruf: {name} [--socket <pfad>] [--data-dir <pfad>] [--map-size <größe>] \
-         [--spin-us <µs>] [--migrate]\n\n\
-         Standard: --socket {} --data-dir {} --map-size {} --spin-us {}\n\
+         [--spin-us <µs>] [--group-max <n>] [--group-bytes <größe>] [--migrate]\n\n\
+         Standard: --socket {} --data-dir {} --map-size {} --spin-us {} --group-max {} \
+         --group-bytes {}\n\
          --spin-us: so lange wartet eine Verbindung aktiv, bevor sie blockiert; 0 schaltet das ab\n\
+         --group-max, --group-bytes: so viele wartende Transaktionen bzw. Bytes ihrer Parameter \
+         übernimmt ein gemeinsamer Commit höchstens; --group-max 1 übernimmt jede einzeln\n\
          --migrate: stellt bei gestopptem Server eine Datenbank von Formatversion 1 auf {} um \
          und endet; vorher eine Kopie des Datenverzeichnisses anlegen",
         defaults.socket.display(),
         defaults.data_dir.display(),
         defaults.map_size,
         defaults.spin.as_micros(),
+        defaults.group.max_txns,
+        defaults.group.max_bytes,
         crate::FORMAT_VERSION
     );
     match parse_args(defaults, &args) {
@@ -358,6 +368,19 @@ pub fn parse_args(
                     .parse()
                     .map_err(|_| format!("`{v}` ist keine Zahl von Mikrosekunden"))?;
                 config.spin = Duration::from_micros(us);
+            }
+            "--group-max" => {
+                let v = value()?;
+                config.group.max_txns = v
+                    .parse()
+                    .ok()
+                    .filter(|&n: &usize| n > 0)
+                    .ok_or_else(|| format!("`{v}` ist keine Zahl von Transaktionen ab 1"))?;
+            }
+            "--group-bytes" => {
+                let v = value()?;
+                config.group.max_bytes =
+                    parse_size(v).ok_or_else(|| format!("`{v}` ist keine Größe wie 4MiB"))?;
             }
             other => return Err(format!("unbekanntes Argument `{other}`")),
         }

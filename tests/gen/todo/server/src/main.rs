@@ -15,6 +15,7 @@ fn main() -> std::process::ExitCode {
             map_size: 1073741824,
             max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
             spin: mesa_runtime::DEFAULT_SPIN,
+            group: mesa_runtime::GroupLimit::DEFAULT,
         },
     )
 }

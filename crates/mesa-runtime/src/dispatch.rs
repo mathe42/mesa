@@ -1,9 +1,11 @@
 //! Dispatch of calls, independent of the transport (concept, section 6;
 //! ADR 0004): header checks, the method table, queries in a read
 //! transaction of the calling thread, transactions over a channel to the
-//! single writer thread, which commits each synchronously.
+//! single writer thread, which runs what waits in the channel as one group
+//! with one synchronous commit (ADR 0023).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
@@ -24,11 +26,38 @@ use crate::{RtError, Store};
 /// (`spec/protocol.md`, section 2.1); later `[server] max_request`.
 pub const DEFAULT_MAX_REQUEST: u32 = 1 << 20;
 
+/// How large a group of transactions may grow (ADR 0023). The writer
+/// thread takes only what already waits; it never waits to fill a group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupLimit {
+    /// At most this many transactions in one commit; 1 commits each alone.
+    pub max_txns: usize,
+    /// At most this many payload bytes in one commit; the first
+    /// transaction always fits.
+    pub max_bytes: usize,
+}
+
+impl GroupLimit {
+    /// 64 transactions and 4 MiB of payload.
+    pub const DEFAULT: GroupLimit = GroupLimit {
+        max_txns: 64,
+        max_bytes: 4 << 20,
+    };
+}
+
+impl Default for GroupLimit {
+    fn default() -> Self {
+        GroupLimit::DEFAULT
+    }
+}
+
 /// A transaction on its way to the writer thread.
 struct Job<S: Service> {
     request_id: RequestId,
     method: u32,
     fingerprint: [u8; 32],
+    /// The payload length, for [`GroupLimit::max_bytes`].
+    size: usize,
     call: S::TxnCall,
     reply: mpsc::SyncSender<Result<Response, RtError>>,
 }
@@ -108,6 +137,7 @@ pub struct Dispatcher<S: Service> {
     dbs: Arc<S::Dbs>,
     writer: mpsc::Sender<Job<S>>,
     max_request: u32,
+    groups: Arc<AtomicU64>,
 }
 
 impl<S: Service> Clone for Dispatcher<S> {
@@ -117,22 +147,36 @@ impl<S: Service> Clone for Dispatcher<S> {
             dbs: Arc::clone(&self.dbs),
             writer: self.writer.clone(),
             max_request: self.max_request,
+            groups: Arc::clone(&self.groups),
         }
     }
 }
 
 impl<S: Service> Dispatcher<S> {
-    /// Starts the writer thread, which takes the store. It runs until the
-    /// last clone of the dispatcher is dropped; join the handle to wait
-    /// for the last commit.
+    /// Starts the writer thread with [`GroupLimit::DEFAULT`]; see
+    /// [`Dispatcher::start_grouped`].
     pub fn start<C: Clock>(store: Store<C>, max_request: u32) -> (Self, JoinHandle<()>) {
+        Self::start_grouped(store, max_request, GroupLimit::DEFAULT)
+    }
+
+    /// Starts the writer thread, which takes the store and commits the
+    /// transactions waiting for it in groups up to `limit`. It runs until
+    /// the last clone of the dispatcher is dropped; join the handle to
+    /// wait for the last commit.
+    pub fn start_grouped<C: Clock>(
+        store: Store<C>,
+        max_request: u32,
+        limit: GroupLimit,
+    ) -> (Self, JoinHandle<()>) {
         let dbs = Arc::new(S::dbs(&store));
         let env = store.env().clone();
         let (tx, rx) = mpsc::channel::<Job<S>>();
         let writer_dbs = Arc::clone(&dbs);
+        let groups = Arc::new(AtomicU64::new(0));
+        let writer_groups = Arc::clone(&groups);
         let handle = std::thread::Builder::new()
             .name("mesa-writer".into())
-            .spawn(move || writer::<S, C>(store, &writer_dbs, rx))
+            .spawn(move || writer::<S, C>(store, &writer_dbs, rx, limit, &writer_groups))
             .expect("the writer thread starts");
         (
             Dispatcher {
@@ -140,9 +184,16 @@ impl<S: Service> Dispatcher<S> {
                 dbs,
                 writer: tx,
                 max_request,
+                groups,
             },
             handle,
         )
+    }
+
+    /// How many groups the writer thread has finished so far, committed
+    /// or failed: with the number of transactions, the mean group size.
+    pub fn groups(&self) -> u64 {
+        self.groups.load(Ordering::Relaxed)
     }
 
     /// Checks a request header in the order of `spec/protocol.md`,
@@ -269,6 +320,7 @@ impl<S: Service> Dispatcher<S> {
             request_id: header.request_id,
             method: header.method,
             fingerprint: payload::fingerprint(&canonical),
+            size: payload.len(),
             call,
             reply,
         };
@@ -283,15 +335,175 @@ impl<S: Service> Dispatcher<S> {
     }
 }
 
-/// The writer thread: one transaction after the other, each committed
-/// synchronously before it answers. Group commit and the change stream
-/// will come here.
-fn writer<S: Service, C: Clock>(mut store: Store<C>, dbs: &S::Dbs, jobs: mpsc::Receiver<Job<S>>) {
-    for job in jobs {
-        let result = store.execute(&job.request_id, job.method, &job.fingerprint, |w| {
+/// The writer thread: blocks for a transaction, takes what else waits up
+/// to `limit`, runs them in that order in one write transaction and
+/// commits it synchronously; only then does each get its answer
+/// (ADR 0023). The change stream will come here.
+fn writer<S: Service, C: Clock>(
+    mut store: Store<C>,
+    dbs: &S::Dbs,
+    jobs: mpsc::Receiver<Job<S>>,
+    limit: GroupLimit,
+    groups: &AtomicU64,
+) {
+    let mut batch = Vec::new();
+    let mut answers = Vec::new();
+    // A job taken that did not fit into the last group: it starts the next.
+    let mut carry = None;
+    loop {
+        let first = match carry.take() {
+            Some(job) => job,
+            None => match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => break,
+            },
+        };
+        carry = take_group(first, &jobs, limit, |j| j.size, &mut batch);
+        run_group::<S, C>(&mut store, dbs, &batch, &mut answers);
+        groups.fetch_add(1, Ordering::Relaxed);
+        for (job, answer) in batch.drain(..).zip(answers.drain(..)) {
+            // The caller may have gone away; the transaction stays committed.
+            let _ = job.reply.send(answer);
+        }
+    }
+}
+
+/// Fills `group` with `first` and whatever waits in `rest` without
+/// blocking, within the limit of transactions and bytes; the first always
+/// fits. Returns the job taken that did not fit any more: it starts the
+/// next group (a channel cannot be peeked).
+fn take_group<T>(
+    first: T,
+    rest: &mpsc::Receiver<T>,
+    limit: GroupLimit,
+    size: impl Fn(&T) -> usize,
+    group: &mut Vec<T>,
+) -> Option<T> {
+    let mut bytes = size(&first);
+    group.push(first);
+    while group.len() < limit.max_txns {
+        let Ok(job) = rest.try_recv() else {
+            return None;
+        };
+        bytes = bytes.saturating_add(size(&job));
+        if bytes > limit.max_bytes {
+            return Some(job);
+        }
+        group.push(job);
+    }
+    None
+}
+
+/// Runs one group: an answer per job, in order. If the group fails, every
+/// job gets an error and nothing is written.
+fn run_group<S: Service, C: Clock>(
+    store: &mut Store<C>,
+    dbs: &S::Dbs,
+    batch: &[Job<S>],
+    answers: &mut Vec<Result<Response, RtError>>,
+) {
+    let failed = |answers: &mut Vec<Result<Response, RtError>>, e: &dyn std::fmt::Display| {
+        answers.clear();
+        answers.extend(
+            batch
+                .iter()
+                .map(|_| Err(RtError::GroupFailed(e.to_string()))),
+        );
+    };
+    let mut group = match store.group() {
+        Ok(g) => g,
+        Err(e) => return failed(answers, &e),
+    };
+    for job in batch {
+        match group.execute(&job.request_id, job.method, &job.fingerprint, |w| {
             S::run_txn(dbs, w, &job.call)
-        });
-        // The caller may have gone away; the transaction stays committed.
-        let _ = job.reply.send(result);
+        }) {
+            Ok(answer) => answers.push(answer),
+            Err(e) => {
+                drop(group);
+                return failed(answers, &e);
+            }
+        }
+    }
+    if let Err(e) = group.commit() {
+        answers.clear();
+        answers.extend(batch.iter().map(|_| Err(RtError::Lmdb(e.clone()))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit(max_txns: usize, max_bytes: usize) -> GroupLimit {
+        GroupLimit {
+            max_txns,
+            max_bytes,
+        }
+    }
+
+    /// Groups of sizes as the writer thread would take them, with
+    /// `waiting` already in the channel.
+    fn groups(waiting: &[usize], limit: GroupLimit) -> Vec<Vec<usize>> {
+        let (tx, rx) = mpsc::channel();
+        for &n in waiting {
+            tx.send(n).unwrap();
+        }
+        drop(tx);
+        let mut out = Vec::new();
+        let mut carry = None;
+        loop {
+            let first = match carry.take() {
+                Some(n) => n,
+                None => match rx.recv() {
+                    Ok(n) => n,
+                    Err(_) => break,
+                },
+            };
+            let mut group = Vec::new();
+            carry = take_group(first, &rx, limit, |&n| n, &mut group);
+            out.push(group);
+        }
+        out
+    }
+
+    #[test]
+    fn a_group_takes_what_waits_up_to_the_number() {
+        assert_eq!(groups(&[1], limit(64, 100)), vec![vec![1]]);
+        assert_eq!(
+            groups(&[1, 2, 3, 4, 5], limit(2, 100)),
+            vec![vec![1, 2], vec![3, 4], vec![5]]
+        );
+        assert_eq!(
+            groups(&[1, 2, 3], limit(1, 100)),
+            vec![vec![1], vec![2], vec![3]]
+        );
+    }
+
+    #[test]
+    fn a_group_stays_within_the_bytes_and_the_first_always_fits() {
+        assert_eq!(
+            groups(&[4, 4, 4, 4], limit(64, 10)),
+            vec![vec![4, 4], vec![4, 4]]
+        );
+        assert_eq!(
+            groups(&[50, 1, 9, 1], limit(64, 10)),
+            vec![vec![50], vec![1, 9], vec![1]]
+        );
+        // Order is kept: a job that does not fit is not overtaken.
+        assert_eq!(
+            groups(&[6, 6, 1, 1], limit(64, 10)),
+            vec![vec![6], vec![6, 1, 1]]
+        );
+    }
+
+    #[test]
+    fn a_group_never_waits_for_more() {
+        let (tx, rx) = mpsc::channel::<usize>();
+        let mut group = Vec::new();
+        // The sender is still alive: try_recv finds nothing and returns.
+        assert!(take_group(7, &rx, GroupLimit::DEFAULT, |&n| n, &mut group).is_none());
+        assert_eq!(group, vec![7]);
+        drop(tx);
     }
 }

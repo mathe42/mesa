@@ -28,6 +28,7 @@ fn main() -> ExitCode {
         map_size: mesa_diff::MAP_SIZE,
         max_request: DEFAULT_MAX_REQUEST,
         spin,
+        group: mesa_runtime::GroupLimit::DEFAULT,
     };
     let time: i64 = value("--time").parse().expect("--time in µs");
     match mesa_runtime::run::<todo_server::Server, _>(&config, ManualClock::new(time)) {

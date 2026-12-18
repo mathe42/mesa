@@ -89,6 +89,7 @@ pub fn generate(
                     map_size: #map_size,
                     max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
                     spin: mesa_runtime::DEFAULT_SPIN,
+                    group: mesa_runtime::GroupLimit::DEFAULT,
                 },
             )
         }

@@ -34,6 +34,9 @@ pub enum RtError {
     Row(RowError),
     /// The `auto` counter of a table reached 2^64 - 1.
     CounterExhausted(String),
+    /// Another transaction of the same group failed the group: nothing of
+    /// it is written (ADR 0023). The message is that error.
+    GroupFailed(String),
 }
 
 fn hex(d: &[u8; 32]) -> String {
@@ -87,6 +90,11 @@ impl fmt::Display for RtError {
             RtError::CounterExhausted(table) => {
                 write!(f, "der Zähler für `auto` in `{table}` ist erschöpft")
             }
+            RtError::GroupFailed(e) => write!(
+                f,
+                "die gemeinsame Schreibtransaktion ist gescheitert ({e}); \
+                 nichts von ihr wurde geschrieben"
+            ),
         }
     }
 }

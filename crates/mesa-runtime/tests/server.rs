@@ -589,6 +589,7 @@ fn socket_path_length_is_checked_at_start() {
         map_size: MAP_SIZE,
         max_request: 1 << 20,
         spin: mesa_runtime::DEFAULT_SPIN,
+        group: mesa_runtime::GroupLimit::DEFAULT,
     };
     let err = mesa_runtime::run::<Todo, _>(&config, ManualClock::new(0)).unwrap_err();
     assert!(err.contains("Socketpfad"), "{err}");
@@ -603,6 +604,7 @@ fn command_line_overrides_the_defaults() {
         map_size: 1 << 30,
         max_request: mesa_runtime::DEFAULT_MAX_REQUEST,
         spin: mesa_runtime::DEFAULT_SPIN,
+        group: mesa_runtime::GroupLimit::DEFAULT,
     };
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let c = mesa_runtime::parse_args(defaults.clone(), &args(&[]))
@@ -631,6 +633,28 @@ fn command_line_overrides_the_defaults() {
         .unwrap();
     assert_eq!(c.spin, Duration::ZERO);
     assert!(mesa_runtime::parse_args(defaults.clone(), &args(&["--spin-us", "-1"])).is_err());
+    let c = mesa_runtime::parse_args(
+        defaults.clone(),
+        &args(&["--group-max", "1", "--group-bytes", "64KiB"]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        c.group,
+        mesa_runtime::GroupLimit {
+            max_txns: 1,
+            max_bytes: 64 << 10
+        }
+    );
+    assert_eq!(defaults.group.max_txns, 64);
+    assert_eq!(defaults.group.max_bytes, 4 << 20);
+    for bad in [
+        ["--group-max", "0"],
+        ["--group-max", "x"],
+        ["--group-bytes", "0"],
+    ] {
+        assert!(mesa_runtime::parse_args(defaults.clone(), &args(&bad)).is_err());
+    }
     assert_eq!(
         mesa_runtime::parse_args(defaults.clone(), &args(&["--help"])).unwrap(),
         None
@@ -900,4 +924,114 @@ fn a_hostile_client_over_shared_memory_hurts_nobody_else() {
             .unwrap();
         assert_eq!(r.status, Status::Ok);
     }
+/// A clock that holds the writer thread at its first reading until the
+/// test opens the gate: meanwhile further calls wait in the channel.
+#[derive(Clone)]
+struct GateClock {
+    gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl mesa_clock::Clock for GateClock {
+    fn now(&mut self) -> i64 {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (open, cv) = &*self.gate;
+        let mut open = open.lock().unwrap();
+        while !*open {
+            open = cv.wait(open).unwrap();
+        }
+        1_000
+    }
+}
+
+/// What waits while the writer thread is busy is committed as one group
+/// (ADR 0023): successes, aborts and a repetition of the same request ID in
+/// the same group, each with the answer serial execution gives.
+#[test]
+fn waiting_calls_are_committed_as_one_group() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = GateClock {
+        gate: Default::default(),
+        reads: Default::default(),
+    };
+    let store = Store::open(
+        dir.path(),
+        MAP_SIZE,
+        &SPEC,
+        clock.clone(),
+        IdKeys::Fixed(&keys),
+    )
+    .unwrap();
+    let (d, writer) =
+        Dispatcher::<Todo>::start_grouped(store, 1 << 20, mesa_runtime::GroupLimit::DEFAULT);
+    assert_eq!(d.groups(), 0);
+
+    let calls: &[(u8, &str)] = &[
+        (2, "B"),
+        (3, ""),  // EmptyTitle
+        (4, "A"), // Conflict with the first group
+        (2, "B"), // the same request again, in the same group
+        (5, "C"),
+    ];
+    let (first, rest) = std::thread::scope(|s| {
+        let first = s.spawn(|| create(&d, rid(1), "A"));
+        // The writer thread holds in the first group.
+        while clock.reads.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let rest: Vec<_> = calls
+            .iter()
+            .map(|&(n, t)| {
+                let d = &d;
+                s.spawn(move || create(d, rid(n), t))
+            })
+            .collect();
+        // Time for every call to reach the channel.
+        std::thread::sleep(Duration::from_secs(1));
+        let (open, cv) = &*clock.gate;
+        *open.lock().unwrap() = true;
+        cv.notify_all();
+        (
+            first.join().unwrap(),
+            rest.into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(first.status, Status::Ok);
+    assert_eq!(d.groups(), 2, "the waiting calls form one group");
+    // Five transactions ran; the repetition read no clock.
+    assert_eq!(clock.reads.load(Ordering::SeqCst), 5);
+    assert_eq!(rest[0].status, Status::Ok);
+    assert_eq!(rest[1], Response::abort(abort_code("EmptyTitle")));
+    assert_eq!(rest[2], Response::abort(abort_code("Conflict")));
+    assert_eq!(rest[3], rest[0], "byte for byte the same answer");
+    assert_eq!(rest[4].status, Status::Ok);
+    // Each is durable and answers the same again, now from a third group.
+    for (&(n, t), r) in calls.iter().zip(&rest) {
+        assert_eq!(&create(&d, rid(n), t), r);
+    }
+    assert_eq!(clock.reads.load(Ordering::SeqCst), 5);
+    drop(d);
+    writer.join().unwrap();
+
+    let store = Store::open(
+        dir.path(),
+        MAP_SIZE,
+        &SPEC,
+        ManualClock::new(1),
+        IdKeys::Fixed(&keys),
+    )
+    .unwrap();
+    let entries = store.request_entries().unwrap();
+    assert_eq!(entries.len(), 5);
+    assert_eq!(store.counter("lists").unwrap(), 3);
+    // The times of serial execution: 1000, then last + 1 for each success;
+    // an abort has the time of the next success.
+    let time = |n: u8| entries.iter().find(|(id, _)| *id == rid(n)).unwrap().1.time;
+    assert_eq!(time(1), 1_000);
+    assert_eq!(store.last_time().unwrap(), Some(1_002));
+    assert!([time(2), time(5)].contains(&1_001));
+    assert!([time(2), time(5)].contains(&1_002));
 }

@@ -29,7 +29,7 @@ mod shm;
 mod store;
 mod transport;
 
-pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher, ReadSlot};
+pub use dispatch::{After, Checked, DEFAULT_MAX_REQUEST, Dispatcher, GroupLimit, ReadSlot};
 pub use error::{RtError, TxnError};
 /// The data format of postcard without serde, for generated code
 /// (ADR 0018).
@@ -39,9 +39,9 @@ pub use server::{
 };
 pub use service::{AbortCode, Args, MethodKind, Service};
 pub use store::{
-    FORMAT_VERSION, FORMAT_VERSION_1, IdKeys, Index, IndexEntry, IndexSpec, Migration, Outcome,
-    RequestEntry, Rows, ScanIndex, Store, StoreSpec, Table, TableSpec, UniqueEntry, UniqueIndex,
-    Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan, table_rows,
+    FORMAT_VERSION, FORMAT_VERSION_1, Group, IdKeys, Index, IndexEntry, IndexSpec, Migration,
+    Outcome, RequestEntry, Rows, ScanIndex, Store, StoreSpec, Table, TableSpec, UniqueEntry,
+    UniqueIndex, Write, get_row, index_entries, key_exists, prefix_exists, prefix_scan, table_rows,
     unique_entries,
 };
 pub use store::{

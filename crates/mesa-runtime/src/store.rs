@@ -416,6 +416,8 @@ impl<C: Clock> Store<C> {
     ///    synchronously.
     ///
     /// A runtime error discards everything, the entry included.
+    ///
+    /// A group of one ([`Store::group`]).
     pub fn execute(
         &mut self,
         request_id: &RequestId,
@@ -423,63 +425,24 @@ impl<C: Clock> Store<C> {
         fingerprint: &[u8; 32],
         body: impl FnOnce(&mut Write<'_>) -> Result<Outcome, RtError>,
     ) -> Result<Response, RtError> {
-        let mut parent = self.env.write_txn()?;
-        if let Some(stored) = parent.get(self.requests, request_id.as_bytes())? {
-            let entry = RequestEntry::decode(stored)?;
-            let response = if entry.method == method && entry.fingerprint == *fingerprint {
-                entry.response
-            } else {
-                Response::error(
-                    ErrorCode::RequestIdReused,
-                    format!(
-                        "die Vorgangs-ID {request_id} wurde schon mit einer anderen Methode \
-                         oder anderen Parametern benutzt"
-                    ),
-                )
-            };
-            parent.abort();
-            return Ok(response);
-        }
+        let mut group = self.group()?;
+        let response = group.execute(request_id, method, fingerprint, body)??;
+        group.commit()?;
+        Ok(response)
+    }
 
-        let last = read_last_time(&parent, self.catalog)?;
-        let now = next_time(self.clock.now(), last);
-        // The body runs in a nested transaction that ends within this
-        // block; only then can the parent take the entry.
-        let outcome = {
-            let nested = parent.nested()?;
-            let mut w = Write {
-                txn: nested,
-                catalog: self.catalog,
-                now,
-            };
-            let outcome = body(&mut w);
-            let Write { txn: nested, .. } = w;
-            match outcome {
-                Ok(Outcome::Done(..)) => nested.commit()?,
-                Ok(Outcome::Aborted(_)) | Err(_) => nested.abort(),
-            }
-            outcome
-        };
-        let response = match outcome {
-            Ok(Outcome::Done(payload, flags)) => {
-                parent.put(self.catalog, KEY_LAST_TIME, &i64_bytes(now))?;
-                Response::ok(payload, flags)
-            }
-            Ok(Outcome::Aborted(code)) => Response::abort(code),
-            Err(e) => {
-                parent.abort();
-                return Err(e);
-            }
-        };
-        let entry = RequestEntry {
-            method,
-            fingerprint: *fingerprint,
-            time: now,
-            response,
-        };
-        parent.put(self.requests, request_id.as_bytes(), &entry.encode())?;
-        parent.commit()?;
-        Ok(entry.response)
+    /// A group of transactions in one write transaction with one
+    /// synchronous commit (ADR 0023): [`Group::execute`] runs each as
+    /// [`Store::execute`] would, in order, each seeing the effects of the
+    /// ones before; [`Group::commit`] makes all of them durable together.
+    /// Dropped without commit, the group leaves nothing.
+    pub fn group(&mut self) -> Result<Group<'_, C>, RtError> {
+        Ok(Group {
+            txn: self.env.write_txn()?,
+            clock: &mut self.clock,
+            catalog: self.catalog,
+            requests: self.requests,
+        })
     }
 
     /// The time of the last committed transaction.
@@ -507,6 +470,94 @@ impl<C: Clock> Store<C> {
     pub fn counter(&self, table: &str) -> Result<u64, RtError> {
         let rtxn = self.env.read_txn()?;
         read_counter(&rtxn, self.catalog, table)
+    }
+}
+
+/// Transactions under request IDs that commit together ([`Store::group`]).
+pub struct Group<'s, C> {
+    txn: RwTxn<'s>,
+    clock: &'s mut C,
+    catalog: Db,
+    requests: Db,
+}
+
+impl<C: Clock> Group<'_, C> {
+    /// Runs one transaction of the group, as [`Store::execute`] describes,
+    /// after the ones before it. Its response holds only once
+    /// [`Group::commit`] succeeds.
+    ///
+    /// - `Ok(Ok(response))`: it ran, or was answered from `_requests`
+    ///   (also from an entry of this group);
+    /// - `Ok(Err(e))`: its body failed; it left nothing, the group goes on;
+    /// - `Err(e)`: the group itself failed; drop it, nothing of it is
+    ///   written.
+    pub fn execute(
+        &mut self,
+        request_id: &RequestId,
+        method: u32,
+        fingerprint: &[u8; 32],
+        body: impl FnOnce(&mut Write<'_>) -> Result<Outcome, RtError>,
+    ) -> Result<Result<Response, RtError>, RtError> {
+        if let Some(stored) = self.txn.get(self.requests, request_id.as_bytes())? {
+            let entry = RequestEntry::decode(stored)?;
+            return Ok(Ok(
+                if entry.method == method && entry.fingerprint == *fingerprint {
+                    entry.response
+                } else {
+                    Response::error(
+                        ErrorCode::RequestIdReused,
+                        format!(
+                            "die Vorgangs-ID {request_id} wurde schon mit einer anderen Methode \
+                             oder anderen Parametern benutzt"
+                        ),
+                    )
+                },
+            ));
+        }
+
+        let last = read_last_time(&self.txn, self.catalog)?;
+        let now = next_time(self.clock.now(), last);
+        // The body runs in a nested transaction that ends within this
+        // block; only then can the group take the entry. LMDB leaves the
+        // group as it was when the nested one is aborted.
+        let outcome = {
+            let nested = self.txn.nested()?;
+            let mut w = Write {
+                txn: nested,
+                catalog: self.catalog,
+                now,
+            };
+            let outcome = body(&mut w);
+            let Write { txn: nested, .. } = w;
+            match outcome {
+                Ok(Outcome::Done(..)) => nested.commit()?,
+                Ok(Outcome::Aborted(_)) | Err(_) => nested.abort(),
+            }
+            outcome
+        };
+        let response = match outcome {
+            Ok(Outcome::Done(payload, flags)) => {
+                self.txn.put(self.catalog, KEY_LAST_TIME, &i64_bytes(now))?;
+                Response::ok(payload, flags)
+            }
+            Ok(Outcome::Aborted(code)) => Response::abort(code),
+            Err(e) => return Ok(Err(e)),
+        };
+        let entry = RequestEntry {
+            method,
+            fingerprint: *fingerprint,
+            time: now,
+            response,
+        };
+        self.txn
+            .put(self.requests, request_id.as_bytes(), &entry.encode())?;
+        Ok(Ok(entry.response))
+    }
+
+    /// Commits every transaction of the group synchronously, or none.
+    /// Writes nothing (and does not sync) if none of them wrote.
+    pub fn commit(self) -> Result<(), mesa_lmdb::Error> {
+        self.txn.commit()
     }
 }
 
