@@ -1,6 +1,6 @@
 # Schlüsselkodierung und Schlüsselvergabe
 
-Stand: S3, Formatversion 1, MVP-Konzept 0.3 (Abschnitte 7 und 11), ADR 0006, 0012 und 0013.
+Stand: S3, Formatversion 1 und 2 (in Formatversion 2 unverändert, ADR 0020), MVP-Konzept 0.3 (Abschnitte 7 und 11), ADR 0006, 0012 und 0013.
 
 Dieses Dokument legt fest, wie Werte in Schlüsseln stehen und wie `auto` Schlüssel vergibt. Beides steckt in jeder gespeicherten Datei, in jedem Verweis und in der Reihenfolge jedes Indexzugriffs. **Es ist endgültig.** Eine Änderung braucht eine neue Formatversion und eine Migration aller Daten.
 

@@ -1,8 +1,8 @@
 # Speicherlayout
 
-Stand: S4, Formatversion 1, MVP-Konzept 0.3 (Abschnitte 7, 8 und 11), ADR 0002, 0005, 0006 und 0013.
+Stand: O3, Formatversion 2, MVP-Konzept 0.3 (Abschnitte 7, 8 und 11), ADR 0002, 0005, 0006, 0013 und 0020.
 
-Dieses Dokument legt fest, wie eine Mesa-Datenbank in LMDB liegt: die benannten Datenbanken, der Katalog, das Format der Zeilen, die Schema-Prüfsumme und der Wiederholungsschutz. Wie einzelne Werte in Schlüsseln stehen und wie `auto` Schlüssel vergibt, steht in `spec/keys.md`. Alles hier gehört zu **Formatversion 1**. Eine Änderung braucht eine neue Formatversion.
+Dieses Dokument legt fest, wie eine Mesa-Datenbank in LMDB liegt: die benannten Datenbanken, der Katalog, das Format der Zeilen, die Schema-Prüfsumme und der Wiederholungsschutz. Wie einzelne Werte in Schlüsseln stehen und wie `auto` Schlüssel vergibt, steht in `spec/keys.md`. Alles hier gehört zu **Formatversion 2**. Eine Änderung braucht eine neue Formatversion. Was Formatversion 1 davon unterscheidet und wie eine Datenbank umgestellt wird, steht in Abschnitt 8.
 
 Umsetzung: `crates/mesa-runtime`, Zeilen in `crates/mesa-codec/src/row.rs`, Prüfsumme in `crates/mesa-ir/src/digest.rs`.
 
@@ -17,14 +17,14 @@ Schreibtransaktionen werden synchron übernommen. Mesa setzt keine LMDB-Flags, d
 | Name | Schlüssel | Wert |
 | --- | --- | --- |
 | `t/<tabelle>` | Zeilenschlüssel (`Id<T>`, 8 Bytes) | Zeile (Abschnitt 4) |
-| `i/<tabelle>/<index>` | Indexfelder, danach der Zeilenschlüssel | leer |
-| `iu/<tabelle>/<index>` | Indexfelder | Zeilenschlüssel, 8 Bytes |
+| `i/<tabelle>/<index>` | Indexfelder, danach der Zeilenschlüssel | ohne `include` leer, sonst der Eintragswert (Abschnitt 4.1) |
+| `iu/<tabelle>/<index>` | Indexfelder | Zeilenschlüssel, 8 Bytes; mit `include` folgt der Eintragswert (Abschnitt 4.1) |
 | `_catalog` | ASCII-Name | Abschnitt 5 |
 | `_requests` | Vorgangs-ID, 16 Bytes | Abschnitt 6 |
 
 - Alle Schlüssel sind nach `spec/keys.md` kodiert. Ein nicht eindeutiger Index (`i/`) hängt den Zeilenschlüssel an. So ist jeder Eintrag eindeutig, und bei gleichen Indexwerten ordnet der Schlüssel. Ein eindeutiger Index (`iu/`) hat je Wertkombination genau einen Eintrag. Sein Wert nennt die Zeile.
 - Ein Indexzugriff mit einem Präfix der Indexfelder durchläuft alle Einträge, deren Schlüssel mit der Kodierung des Präfixes beginnen (`spec/keys.md`, Abschnitt 1.3), in Byte-Reihenfolge. Das ist die Reihenfolge aus `spec/semantics.md`, Abschnitt 3.4.
-- Nach jeder übernommenen Transaktion gilt: Jede Zeile hat in jedem Index ihrer Tabelle genau einen Eintrag mit ihren aktuellen Werten, und es gibt keine weiteren Einträge.
+- Nach jeder übernommenen Transaktion gilt: Jede Zeile hat in jedem Index ihrer Tabelle genau einen Eintrag mit ihren aktuellen Werten, und es gibt keine weiteren Einträge. „Aktuelle Werte“ heißt: im Schlüssel die Indexfelder, im Wert die `include`-Felder der Zeile, so wie sie in `t/<tabelle>` steht.
 - Beispiel aus der TODO-App: `t/lists`, `t/todos`, `iu/lists/by_title`, `i/todos/by_list`, `_catalog` und `_requests`.
 
 ## 3. Schema-Prüfsumme
@@ -85,6 +85,8 @@ Format `01` kodiert die Felder nach dem Datenformat von postcard 1.x:
 
 Nach dem letzten Feld folgt nichts. Ein Leser lehnt unbekannte Formatbytes und übrige Bytes ab.
 
+**UTF-8.** Wer eine Zeile nur kopiert, etwa der Server in eine Antwort, prüft ihre Form, aber nicht, ob die Bytes einer Zeichenkette gültiges UTF-8 sind (ADR 0020, E5). Jede gespeicherte Zeichenkette kam als geprüfte Zeichenkette herein, und der Client prüft sie beim Lesen. Wer eine Zeichenkette als solche dekodiert, prüft UTF-8 immer.
+
 **Beispiel.** Die Zeile von `todos` mit `list_id` = 300, `title` = `"Milch"`, `done` = `false`, `priority` = `high`, `due` = keiner, `created` = −2 ist
 
 ```
@@ -93,13 +95,32 @@ Nach dem letzten Feld folgt nichts. Ein Leser lehnt unbekannte Formatbytes und �
 
 Mit `due` = 1 steht statt `00` dort `01 02`. Beides prüft `crates/mesa-codec/tests/rows.rs`.
 
+### 4.1 Eintragswert eines Index mit `include`
+
+Hat ein Index `include`-Felder (`index by_list(list_id, done, created) include(title, priority, due)`, ADR 0020), trägt jeder Eintrag die aktuellen Werte dieser Felder:
+
+| Teil | Inhalt |
+| --- | --- |
+| Formatbyte | `01` |
+| Felder | die `include`-Felder in Deklarationsreihenfolge, kodiert wie in Format `01` einer Zeile (Abschnitt 4) |
+
+Nach dem letzten Feld folgt nichts. Bei `i/` ist das der ganze Wert, bei `iu/` folgt er auf die 8 Bytes des Zeilenschlüssels. Ohne `include` gibt es keinen Eintragswert: `i/` bleibt leer, `iu/` hat genau 8 Bytes. Für das Lesen gilt dasselbe wie für Zeilen: unbekannte Formatbytes, eine falsche Form und übrige Bytes werden abgelehnt; UTF-8 prüft nur, wer dekodiert.
+
+**Beispiel.** Für die Zeile aus Abschnitt 4 (`title` = `"Milch"`, `priority` = `high`, `due` = keiner) ist der Wert in `i/todos/by_list` mit `include(title, priority, due)`
+
+```
+01 · 05 4D 69 6C 63 68 · 02 · 00
+```
+
+Eine Abfrage, die nur aus dem Index liest (`IndexOnly`, `spec/semantics.md`, Abschnitt 3.7), bildet ihre Records aus dem Zeilenschlüssel, den Indexfeldern im Schlüssel und diesem Wert.
+
 ## 5. Katalog `_catalog`
 
 Die Schlüssel sind ASCII-Zeichenketten ohne Endmarke. Zahlen stehen in Schlüsselkodierung (`spec/keys.md`).
 
 | Schlüssel | Wert | Länge |
 | --- | --- | --- |
-| `format` | Formatversion als `u32` Big-Endian, heute `00 00 00 01` | 4 |
+| `format` | Formatversion als `u32` Big-Endian, heute `00 00 00 02` | 4 |
 | `schema` | Schema-Prüfsumme (Abschnitt 3) | 32 |
 | `last_time` | Zeit der letzten übernommenen Transaktion, `i64` in Schlüsselkodierung; fehlt bis zur ersten | 8 |
 | `auto/<tabelle>` | Zähler für `auto`, `u64` Big-Endian, anfangs 0 | 8 |
@@ -136,10 +157,35 @@ Beim Start öffnet der Server die Umgebung mit einer Beschreibung seines Schemas
 
 | Zustand | Verhalten |
 | --- | --- |
-| Die Umgebung enthält keine benannte Datenbank. | **Anlegen**, in einer einzigen Schreibtransaktion: alle Datenbanken aus Abschnitt 2, `format` = 1, `schema`, je Tabelle `auto/<tabelle>` = 0 und `idkey/<tabelle>` aus der Zufallsquelle des Betriebssystems (Tests geben feste Schlüssel vor). `last_time` fehlt. |
+| Die Umgebung enthält keine benannte Datenbank. | **Anlegen**, in einer einzigen Schreibtransaktion: alle Datenbanken aus Abschnitt 2, `format` = 2, `schema`, je Tabelle `auto/<tabelle>` = 0 und `idkey/<tabelle>` aus der Zufallsquelle des Betriebssystems (Tests geben feste Schlüssel vor). `last_time` fehlt. |
 | Es gibt benannte Datenbanken, aber keinen `_catalog`. | Abweisung: keine Mesa-Datenbank. |
-| `format` fehlt oder ist nicht 1. | Abweisung mit beiden Versionen. Geprüft wird das vor allem anderen. |
-| `schema` weicht ab. | Abweisung mit beiden Prüfsummen. Migrationen gibt es noch nicht. |
+| `format` ist 1. | Abweisung mit beiden Versionen und dem Hinweis auf `<server> --migrate` (Abschnitt 8). Geprüft wird das vor allem anderen. |
+| `format` fehlt oder ist weder 1 noch 2. | Abweisung mit beiden Versionen. |
+| `schema` weicht ab. | Abweisung mit beiden Prüfsummen. Schemamigrationen gibt es noch nicht. |
 | Eine erwartete Datenbank oder ein Katalogeintrag fehlt oder hat die falsche Länge. | Abweisung: Datenbank beschädigt. |
 
 Abweisen heißt: Der Server startet nicht und ändert nichts.
+
+## 8. Formatversion 1 und Migration
+
+**Unterschied.** Formatversion 1 (bis O2) kennt kein `include`: Werte in `i/` sind leer, Werte in `iu/` haben genau 8 Bytes, `format` ist `00 00 00 01`. Alles andere ist in beiden Versionen gleich. Die Prüfsumme eines Schemas ohne `include` ist in beiden Versionen dieselbe (Abschnitt 3).
+
+**Migration.** Die generierte Server-Binary stellt eine Datenbank von Formatversion 1 auf 2 um:
+
+```
+<server> --migrate [--data-dir <pfad>] [--map-size <größe>] [--socket <pfad>]
+```
+
+1. Der Server darf nicht laufen. Antwortet unter dem Socket aus der Konfiguration ein Server, bricht `--migrate` ab, ohne etwas zu ändern. Das ersetzt nicht die Bedingung aus Abschnitt 1: Niemand sonst verändert die Dateien.
+2. `format` = 2 und `schema` gleich der Prüfsumme des Servers: nichts zu tun, Ende ohne Fehler.
+3. `format` = 1 und `schema` gleich der Prüfsumme des Schemas **ohne** `include` (also dasselbe Schema, wie es in Formatversion 1 aussah): Umstellung, siehe unten.
+4. Jeder andere Zustand, auch eine abweichende Prüfsumme: Abweisung mit beiden Versionen und Prüfsummen, nichts wird geändert. Eine Migration ändert nie das Schema.
+
+**Umstellung**, in **einer einzigen Schreibtransaktion**:
+- Für jeden Index mit `include`: Für jede Zeile der Tabelle wird geprüft, dass ihr Eintrag existiert, und sein Wert nach Abschnitt 4.1 geschrieben. Fehlt ein Eintrag oder gibt es einen Eintrag ohne Zeile, bricht die Migration mit „Datenbank beschädigt“ ab.
+- `format` wird 2, `schema` die Prüfsumme des Servers.
+- Dann wird synchron übernommen.
+
+LMDB übernimmt die Transaktion ganz oder gar nicht. Bricht die Migration ab, auch durch einen Absturz oder ein Beenden des Prozesses, bleibt die Datenbank unverändert in Formatversion 1, und `--migrate` lässt sich wiederholen. Reicht `map_size` für die Umstellung nicht, bricht sie mit dem Hinweis auf `--map-size` ab; LMDB braucht dafür vorübergehend Platz für die neuen Seiten der Indizes neben den alten.
+
+Vor der Migration empfiehlt die Meldung eine Kopie des Datenverzeichnisses bei gestopptem Server. Eine Datenbank in Formatversion 2 lässt sich mit einem Server von Formatversion 1 nicht mehr öffnen.
