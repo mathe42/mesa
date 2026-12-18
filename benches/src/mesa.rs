@@ -280,19 +280,30 @@ impl ServerProcess {
         data: &Prepared,
         extra: &[&str],
     ) -> Result<ServerProcess, String> {
+        ServerProcess::start_on(exe, &data.mesa_dir(), &data.socket_path(), extra)
+    }
+
+    /// Starts `exe` on the data directory `dir` with the socket `socket`
+    /// and waits until it accepts connections.
+    pub fn start_on(
+        exe: &Path,
+        dir: &Path,
+        socket: &Path,
+        extra: &[&str],
+    ) -> Result<ServerProcess, String> {
         if !exe.is_file() {
             return Err(format!(
                 "{} fehlt; zuerst `mesa build examples/todo --release`",
                 exe.display()
             ));
         }
-        let socket = data.socket_path();
+        let socket = socket.to_path_buf();
         let _ = std::fs::remove_file(&socket);
         let child = Command::new(exe)
             .arg("--socket")
             .arg(&socket)
             .arg("--data-dir")
-            .arg(data.mesa_dir())
+            .arg(dir)
             .arg("--map-size")
             .arg(MAP_SIZE.to_string())
             .args(extra)

@@ -217,17 +217,30 @@ pub fn cpu_seconds(pids: &[u32]) -> Option<f64> {
     }
 }
 
-/// The command line of the bench programs: `--name value` pairs.
+/// The command line of the bench programs: `--name value` pairs and
+/// switches without a value.
 pub struct Args {
     pairs: Vec<(String, String)>,
+    switches: Vec<String>,
 }
 
 impl Args {
     /// Reads `--name value` pairs; only names in `known` are allowed.
     pub fn parse(known: &[&str]) -> Result<Args, String> {
+        Args::parse_with(known, &[])
+    }
+
+    /// Like [`Args::parse`], and the switches in `switches` without a
+    /// value ([`Args::has`]).
+    pub fn parse_with(known: &[&str], switches: &[&str]) -> Result<Args, String> {
         let mut pairs = Vec::new();
+        let mut on = Vec::new();
         let mut it = std::env::args().skip(1);
         while let Some(arg) = it.next() {
+            if let Some(s) = arg.strip_prefix("--").filter(|s| switches.contains(s)) {
+                on.push(s.to_string());
+                continue;
+            }
             let name = arg
                 .strip_prefix("--")
                 .filter(|n| known.contains(n))
@@ -237,7 +250,15 @@ impl Args {
                 .ok_or_else(|| format!("`{arg}` braucht einen Wert"))?;
             pairs.push((name.to_string(), value));
         }
-        Ok(Args { pairs })
+        Ok(Args {
+            pairs,
+            switches: on,
+        })
+    }
+
+    /// Whether the switch `--name` was given.
+    pub fn has(&self, name: &str) -> bool {
+        self.switches.iter().any(|s| s == name)
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
