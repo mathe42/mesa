@@ -36,6 +36,8 @@ count() { # <series> <calls> -> instructions of the whole run
 }
 
 failed=0
+report=""
+table=""
 printf 'series\tinstructions_per_call\tbaseline\n'
 for s in $SERIES; do
   one="$(count "$s" "$CALLS")"
@@ -43,11 +45,8 @@ for s in $SERIES; do
   per=$(( (two - one) / (CALLS + CALLS / 10) ))
   base="$(awk -F'\t' -v s="$s" '$1 == s { print $2 }' "$BASELINE" 2> /dev/null || true)"
   printf '%s\t%s\t%s\n' "$s" "$per" "${base:-–}"
-  # In GitHub Actions also as an annotation: readable via the API without
-  # access to the job log, so the baseline can be taken from it.
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then
-    echo "::notice title=instructions $s::$s $per (Grundlinie ${base:--})"
-  fi
+  report="${report}${s} ${per} (Grundlinie ${base:--})%0A"
+  table="${table}| ${s} | ${per} | ${base:--} |"$'\n'
   if [ "$MODE" = check ] && [ -n "$base" ]; then
     if awk -v p="$per" -v b="$base" -v t="$TOLERANCE" 'BEGIN { exit !(p > b * t) }'; then
       echo "instructions.sh: $s braucht $per Befehle je Aufruf, Grundlinie $base (mehr als 3 % darüber)" >&2
@@ -55,4 +54,18 @@ for s in $SERIES; do
     fi
   fi
 done
+# In GitHub Actions also as one annotation, readable via the API without
+# access to the job log, so the baseline can be taken from it. One for all
+# series: GitHub shows at most ten annotations of a kind per step
+# (ADR 0021). And as a table in the summary of the run.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  echo "::notice title=instructions::${report}"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "| Reihe | Befehle je Aufruf | Grundlinie |"
+      echo "| --- | ---: | ---: |"
+      printf '%s' "$table"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 exit "$failed"
