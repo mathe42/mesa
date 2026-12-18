@@ -74,6 +74,7 @@ fn guard_filters_rows() {
                     name: "by_owner".into(),
                     fields: vec!["owner".into()],
                     unique: false,
+                    include: vec![],
                 }],
             }],
             records: vec![Record {

@@ -1,5 +1,5 @@
 {
-  "lir_version": 1,
+  "lir_version": 2,
   "project": "todo",
   "sources": [
     "todo.mesa"
@@ -46,7 +46,8 @@
             "fields": [
               "title"
             ],
-            "unique": true
+            "unique": true,
+            "include": []
           }
         ]
       },
@@ -108,7 +109,8 @@
               "done",
               "created"
             ],
-            "unique": false
+            "unique": false,
+            "include": []
           }
         ]
       }

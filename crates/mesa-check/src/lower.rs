@@ -1,4 +1,4 @@
-//! Lowering of a checked program to L-IR v1.
+//! Lowering of a checked program to L-IR v2.
 //!
 //! The program has passed all checks, so every name resolves and every
 //! form is allowed. A violation here is a bug in the checker and panics.
@@ -109,6 +109,11 @@ impl Lowerer<'_> {
                         .map(|i| lir::Index {
                             name: i.name.clone(),
                             fields: i.fields.iter().map(|&f| t.fields[f].name.clone()).collect(),
+                            include: i
+                                .include
+                                .iter()
+                                .map(|&f| t.fields[f].name.clone())
+                                .collect(),
                             unique: i.unique,
                         })
                         .collect(),
@@ -679,7 +684,7 @@ mod tests {
         assert_eq!(
             q.to_string(),
             "\
-Query q(s: str[..3]) -> Seq<S>  // L-IR v1, t.mesa:7:6
+Query q(s: str[..3]) -> Seq<S>  // L-IR v2, t.mesa:7:6
   Limit 5
     Project S {id, name, n = some(n), t}
       Filter (7 > n and t >= 5) or name == $s
@@ -734,7 +739,7 @@ Query q(s: str[..3]) -> Seq<S>  // L-IR v1, t.mesa:7:6
         assert_eq!(
             t.to_string(),
             "\
-Txn t(x: Id<a>, w: timestamp) -> timestamp  // L-IR v1, t.mesa:7:6
+Txn t(x: Id<a>, w: timestamp) -> timestamp  // L-IR v2, t.mesa:7:6
   let r = Get a $x else Abort(Missing)
   If r.n < 0 or exists(IndexScan b.by_a prefix(a_id = $x)) Abort(Busy)
   If r.name == \"\" Abort(Missing)

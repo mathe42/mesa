@@ -38,6 +38,7 @@ fn small() -> Schema {
                 name: "by_name".into(),
                 fields: vec!["name".into()],
                 unique: true,
+                include: vec![],
             }],
         }],
         records: vec![],
@@ -132,4 +133,20 @@ fn stored_shape_matters() {
         s.tables[t].fields[1].reference = None;
     });
     changed(&|s| s.tables[0].name.push('x'));
+}
+
+/// `include` (ADR 0020) shapes the index entries: it enters the canonical
+/// form after `unique`, and only if it is not empty, so a schema without it
+/// keeps its digest from format version 1.
+#[test]
+fn include_enters_only_when_present() {
+    let mut s = small();
+    s.tables[0].indexes[0].include = vec!["color".into()];
+    assert_eq!(
+        canonical_schema(&s),
+        r#"{"enums":[{"name":"Color","variants":["red","green"]}],"tables":[{"name":"items","key":"id","fields":[{"name":"id","ty":"Id<items>","ref":null},{"name":"name","ty":"str[..20]","ref":null},{"name":"color","ty":"Color?","ref":null}],"indexes":[{"name":"by_name","fields":["name"],"unique":true,"include":["color"]}]}]}"#
+    );
+    assert_ne!(schema_digest(&s), schema_digest(&small()));
+    s.tables[0].indexes[0].include.clear();
+    assert_eq!(schema_digest(&s), schema_digest(&small()));
 }

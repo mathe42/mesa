@@ -1,7 +1,7 @@
 //! Text form of the L-IR, as shown by `mesa explain`.
 //!
 //! ```text
-//! Query open_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v1
+//! Query open_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2
 //!   Limit 500
 //!     Project TodoRow {id, title, done, priority, due, created}
 //!       IndexScan todos.by_list prefix(list_id = $list, done = false)

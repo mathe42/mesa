@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub use json::LoadError;
 
 /// The L-IR format version. Readers accept exactly this version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A whole project lowered to L-IR.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +168,9 @@ pub struct Index {
     pub name: String,
     pub fields: Vec<String>,
     pub unique: bool,
+    /// The fields stored in each entry with `include(...)`, in declaration
+    /// order; empty without (L-IR v2, ADR 0020).
+    pub include: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,7 +14,10 @@
 //! - fields `{"name", "ty", "ref"}` in declaration order (rows store them
 //!   in this order); `ty` in Mesa notation such as `"str[..200]"`,
 //!   `"Id<lists>"` or `"timestamp?"`; `ref` the target table or `null`;
-//! - indexes `{"name", "fields", "unique"}`, sorted by name;
+//! - indexes `{"name", "fields", "unique"}`, sorted by name, and
+//!   `"include"` after `"unique"` only if the index has `include` fields
+//!   (format version 2, ADR 0020): a schema without `include` keeps the
+//!   digest it had in format version 1;
 //! - records are left out: they never reach storage.
 //!
 //! Names are ASCII identifiers, so no string needs escaping.
@@ -57,6 +60,8 @@ struct CanonicalIndex<'a> {
     name: &'a str,
     fields: &'a [String],
     unique: bool,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    include: &'a [String],
 }
 
 /// The canonical JSON form of the schema.
@@ -81,6 +86,7 @@ pub fn canonical_schema(schema: &Schema) -> String {
                     name: &i.name,
                     fields: &i.fields,
                     unique: i.unique,
+                    include: &i.include,
                 })
                 .collect();
             indexes.sort_by(|a, b| a.name.cmp(b.name));

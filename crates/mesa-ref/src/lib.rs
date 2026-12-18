@@ -1,6 +1,6 @@
 //! Reference interpreter for Mesa.
 //!
-//! Executes L-IR v1 in memory, deliberately naive: no index structures,
+//! Executes L-IR v2 in memory, deliberately naive: no index structures,
 //! every index access scans and sorts the whole table, every transaction
 //! works on a copy of the state. It is the executable form of
 //! `spec/semantics.md` and the reference for the differential test (S4).

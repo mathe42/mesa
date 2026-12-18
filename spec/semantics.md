@@ -1,6 +1,6 @@
 # Semantik der MVP-Bausteine
 
-Stand: S4, L-IR v1 und P-IR v1, MVP-Konzept 0.3, ADR 0010, 0013 und 0014.
+Stand: O3, L-IR v2 und P-IR v1, MVP-Konzept 0.3, ADR 0010, 0013, 0014 und 0020.
 
 Dieses Dokument legt fest, was jede Abfrage und jede Transaktion bedeutet. Es beschreibt die Bedeutung über der L-IR, weil sie die feste Grenze zwischen Frontend und allem dahinter ist (Konzept, Abschnitte 5 und 11). Der Referenzinterpreter `mesa-ref` setzt dieses Dokument wörtlich und ohne Optimierung um. Der generierte Server muss in S4 dieselben Ergebnisse liefern (Differentialtest). Widersprechen sich Dokument und Interpreter, ist das ein Fehler in einem von beiden und wird geklärt, nicht still angepasst.
 
@@ -42,17 +42,17 @@ Indizes gehören nicht zum Zustand. Sie sind eine Sicht auf die Zeilen und haben
 
 Transaktionen erhalten die Invarianten, weil sie bei jeder Verletzung abbrechen (Abschnitt 5). Abfragen ändern nichts.
 
-## 3. L-IR v1
+## 3. L-IR v2
 
 Die L-IR beschreibt, was berechnet wird. Das Frontend erzeugt sie aus einem geprüften Programm (`mesa_check::lower`), alles dahinter liest nur sie (`mesa_ir::lir`).
 
 ### 3.1 Modul
 
 ```
-Module { lir_version: 1, project, sources, schema, ops }
+Module { lir_version: 2, project, sources, schema, ops }
 ```
 
-- `schema` enthält Enums (Varianten in Deklarationsreihenfolge), Tabellen (Schlüsselfeld, Felder mit Typ und Verweisziel, Indizes mit Feldern und `unique`) und Records.
+- `schema` enthält Enums (Varianten in Deklarationsreihenfolge), Tabellen (Schlüsselfeld, Felder mit Typ und Verweisziel, Indizes mit Feldern, `unique` und `include`) und Records. `include` nennt die Felder, die jeder Indexeintrag zusätzlich enthält, in Deklarationsreihenfolge, sonst ist es leer. Es ändert keine Bedeutung, nur den Speicher (`spec/storage.md`, ADR 0020); der Referenzinterpreter übergeht es.
 - `ops` enthält die Abfragen und Transaktionen in Quellreihenfolge. Jede Operation trägt `origin` mit Datei (wie in `mesa.toml`), Zeile und Spalte.
 - Alle Verweise gehen über Namen: Tabellen, Felder, Indizes, Enums, Records, Parameter und Variablen.
 
@@ -113,6 +113,7 @@ Eine Transaktion hat außerdem `aborts` (die Abbruchnamen in der Reihenfolge des
 - Das Feld `lir_version` steht ganz oben. Beim Laden wird es zuerst gelesen. Ein Leser akzeptiert genau seine Version und lehnt jede andere mit einer eigenen Meldung ab.
 - Jede Änderung, die ein Leser kennen muss, erhöht die Version, auch ein neuer Knoten. Die Knotentypen sind in Rust keine `#[non_exhaustive]`-Aufzählungen: Ein neuer Knoten soll jeden Verbraucher am Übersetzen hindern, statt still übergangen zu werden (ADR 0010).
 - Die L-IR der TODO-App liegt als `tests/lir/todo.lir.json` im Repo. Jede Änderung der Absenkung zeigt sich dort.
+- v2 (O3, ADR 0020): Indizes haben das Feld `include`.
 
 ### 3.7 P-IR v1
 

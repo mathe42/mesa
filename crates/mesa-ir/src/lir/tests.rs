@@ -146,14 +146,19 @@ fn json_round_trip() {
 
 #[test]
 fn other_version_is_rejected() {
-    let text = sample()
-        .to_json()
-        .replacen("\"lir_version\": 1", "\"lir_version\": 2", 1);
-    match Module::from_json(&text) {
-        Err(LoadError::Version(Some(2))) => {}
-        other => panic!("{other:?}"),
+    // Version 1 (before `include`, ADR 0020) and any later one.
+    for other in [1, 3] {
+        let text = sample().to_json().replacen(
+            "\"lir_version\": 2",
+            &format!("\"lir_version\": {other}"),
+            1,
+        );
+        match Module::from_json(&text) {
+            Err(LoadError::Version(Some(v))) if v == other => {}
+            found => panic!("{found:?}"),
+        }
     }
-    let text = sample().to_json().replacen("\"lir_version\": 1,", "", 1);
+    let text = sample().to_json().replacen("\"lir_version\": 2,", "", 1);
     assert!(matches!(
         Module::from_json(&text),
         Err(LoadError::Version(None))
@@ -174,7 +179,7 @@ fn text_form() {
     assert_eq!(
         m.op("mine").unwrap().to_string(),
         "\
-Query mine(owner: u64) -> Seq<Item>  // L-IR v1, t.mesa:10:1
+Query mine(owner: u64) -> Seq<Item>  // L-IR v2, t.mesa:10:1
   Limit 5
     Project Item {id, note = some(name)}
       Filter not size < -3 and (kind == Kind.big or name != \"x\")
@@ -185,7 +190,7 @@ Query mine(owner: u64) -> Seq<Item>  // L-IR v1, t.mesa:10:1
     assert_eq!(
         m.op("drop").unwrap().to_string(),
         "\
-Txn drop(item: Id<items>)  // L-IR v1, t.mesa:20:1
+Txn drop(item: Id<items>)  // L-IR v2, t.mesa:20:1
   let it = Get items $item else Abort(Missing)
   If exists(IndexScan items.by_owner prefix(owner = $owner)) Abort(Busy)
   Delete items it.id

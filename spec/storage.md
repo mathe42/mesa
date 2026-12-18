@@ -35,7 +35,7 @@ Der Katalog speichert SHA-256 über die **kanonische JSON-Form** des Schemas, mi
 - je Enum `{"name", "variants"}`. Die Enums sind nach Namen sortiert, die Varianten stehen in Deklarationsreihenfolge, weil ihre Nummer gespeichert wird;
 - je Tabelle `{"name", "key", "fields", "indexes"}`, nach Namen sortiert;
 - je Feld `{"name", "ty", "ref"}` in Deklarationsreihenfolge, weil die Zeilen die Felder in dieser Reihenfolge speichern. `ty` steht in Mesa-Schreibweise, etwa `"str[..200]"`, `"Id<lists>"`, `"Priority"` oder `"timestamp?"`; das Schlüsselfeld hat `"Id<tabelle>"`. `ref` ist die Zieltabelle oder `null`;
-- je Index `{"name", "fields", "unique"}`, nach Namen sortiert;
+- je Index `{"name", "fields", "unique"}`, nach Namen sortiert. Hat der Index `include`-Felder (ab Formatversion 2, ADR 0020), folgt nach `"unique"` noch `"include"` mit ihren Namen in Deklarationsreihenfolge. Ohne `include` fehlt der Schlüssel ganz; ein Schema ohne `include` behält so die Prüfsumme, die es in Formatversion 1 hatte;
 - Records gehören nicht dazu.
 
 Sortiert wird bytweise nach dem Namen. Die Schlüssel der Objekte stehen genau in der angegebenen Reihenfolge, ohne Leerzeichen und ohne Zeilenumbruch. Namen sind ASCII-Bezeichner, Escapes kommen nicht vor. Die Prüfsumme hängt nicht an der JSON-Form der L-IR: Eine neue L-IR-Version ändert sie nur, wenn sich das Gespeicherte ändert.
