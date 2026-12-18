@@ -131,6 +131,8 @@ fn every_stage_runs() {
         "direkt_open_todos_gross",
         "leer_im_prozess",
         "im_prozess_open_todos_klein",
+        "server_get_todo",
+        "verbindung_open_todos_gross",
         "leer_socket",
         "leer_socket_nospin",
     ] {

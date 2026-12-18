@@ -23,7 +23,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/target/release/bench-stages"
 BASELINE="$ROOT/benches/baseline/instructions.tsv"
 SERIES="direkt_get_todo direkt_open_todos_klein direkt_open_todos_gross leer_im_prozess \
-im_prozess_get_todo im_prozess_open_todos_klein im_prozess_open_todos_gross"
+im_prozess_get_todo im_prozess_open_todos_klein im_prozess_open_todos_gross \
+server_get_todo server_open_todos_klein server_open_todos_gross \
+verbindung_get_todo verbindung_open_todos_klein verbindung_open_todos_gross"
 TOLERANCE="1.03"
 
 count() { # <series> <calls> -> instructions of the whole run

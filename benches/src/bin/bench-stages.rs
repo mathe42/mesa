@@ -7,6 +7,11 @@
 //!   through the dispatcher in this process, frames only;
 //! - `im_prozess_<fall>`: the generated client in this process, frames
 //!   and all (as `mesa_inproc` in `bench-load`);
+//! - `server_<fall>`: the server side of a call in this process, a read
+//!   transaction of its own per query (`Dispatcher::call_into`);
+//! - `verbindung_<fall>`: the same as a connection of the server does it,
+//!   with the read transaction kept between calls by reset/renew
+//!   (`Dispatcher::call_in`, ADR 0019; feature `slot`);
 //! - `leer_socket`, `leer_socket_nospin`: the empty call over the socket
 //!   to the release server, with and without the spin before blocking.
 //!
@@ -34,11 +39,17 @@ const DIRECT: [&str; 3] = [
     "direkt_open_todos_klein",
     "direkt_open_todos_gross",
 ];
-const IN_PROCESS: [&str; 4] = [
+const IN_PROCESS: [&str; 10] = [
     "leer_im_prozess",
     "im_prozess_get_todo",
     "im_prozess_open_todos_klein",
     "im_prozess_open_todos_gross",
+    "server_get_todo",
+    "server_open_todos_klein",
+    "server_open_todos_gross",
+    "verbindung_get_todo",
+    "verbindung_open_todos_klein",
+    "verbindung_open_todos_gross",
 ];
 const SOCKET: [&str; 2] = ["leer_socket", "leer_socket_nospin"];
 
@@ -166,8 +177,21 @@ fn main() -> std::process::ExitCode {
             let dispatcher = mesa::open_in_process(&data)?;
             let mut client = mesa::in_process(&dispatcher);
             let empty = empty_call();
+            #[cfg(feature = "slot")]
+            let mut slot = mesa_runtime::ReadSlot::new();
+            let mut out = Vec::with_capacity(64 << 10);
             for s in in_process {
+                let method = if s.ends_with("get_todo") {
+                    todo_server::method::GET_TODO
+                } else {
+                    todo_server::method::OPEN_TODOS
+                };
                 let ns = time(calls, keys(&data, s), |k| {
+                    let header = |payload: &[u8]| RequestHeader {
+                        method,
+                        request_id: RequestId::NONE,
+                        len: payload.len() as u32,
+                    };
                     match s.as_str() {
                         "leer_im_prozess" => {
                             black_box(dispatcher.exchange(&empty));
@@ -175,8 +199,30 @@ fn main() -> std::process::ExitCode {
                         "im_prozess_get_todo" => {
                             black_box(client.get_todo(k)?);
                         }
-                        _ => {
+                        "im_prozess_open_todos_klein" | "im_prozess_open_todos_gross" => {
                             black_box(client.open_todos(k)?);
+                        }
+                        x if x.starts_with("server_") => {
+                            let payload = mesa_proto::payload::encode(&(k,));
+                            out.clear();
+                            dispatcher.call_into(&header(&payload), &payload, &mut out);
+                            black_box(&out);
+                        }
+                        _ => {
+                            #[cfg(feature = "slot")]
+                            {
+                                let payload = mesa_proto::payload::encode(&(k,));
+                                out.clear();
+                                dispatcher.call_in(
+                                    &header(&payload),
+                                    &payload,
+                                    &mut out,
+                                    &mut slot,
+                                );
+                                black_box(&out);
+                            }
+                            #[cfg(not(feature = "slot"))]
+                            return Err("`verbindung_*` braucht das Feature `slot`".into());
                         }
                     }
                     Ok(())

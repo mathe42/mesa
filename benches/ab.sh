@@ -61,8 +61,15 @@ build() { # <root> <features of benches>
     && cd benches && cargo build --release -q --bins --benches $2)
 }
 echo "== Bauen: alt"
-OLD_FEATURES="--no-default-features"
-if [ "${OLD_SPIN:-}" = 1 ]; then OLD_FEATURES=""; fi
+# OLD_FEATURES overrides both, e.g. "--no-default-features --features spin"
+# for a state with the spin of O1 but before the read slot (ADR 0019).
+if [ -z "${OLD_FEATURES+x}" ]; then
+  OLD_FEATURES="--no-default-features"
+  if [ "${OLD_SPIN:-}" = 1 ]; then OLD_FEATURES=""; fi
+fi
+OLD_HAS_SPIN=0
+case " $OLD_FEATURES " in *spin*) OLD_HAS_SPIN=1 ;; esac
+if [ -z "$OLD_FEATURES" ]; then OLD_HAS_SPIN=1; fi
 build "$OLD_ROOT" "$OLD_FEATURES"
 echo "== Bauen: neu"
 build "$ROOT" ""
@@ -100,10 +107,10 @@ machine() {
 
 {
   echo "A/B-Vergleich (ADR 0017): nur Vergleichswerte, keine Aussage zum 25x-Ziel"
-  if [ -z "$OLD_FEATURES" ]; then
-    echo "Alt: $OLD_COMMIT (benches/ von neu, mit Feature spin)"
+  if [ "$OLD_HAS_SPIN" = 1 ]; then
+    echo "Alt: $OLD_COMMIT (benches/ von neu, Features: ${OLD_FEATURES:-Standard})"
   else
-    echo "Alt: $OLD_COMMIT (benches/ von neu, ohne Feature spin)"
+    echo "Alt: $OLD_COMMIT (benches/ von neu, Features: $OLD_FEATURES)"
   fi
   echo "Neu: $NEW_COMMIT"
   echo "Läufe: $RUNS, abwechselnd; criterion: $BENCH_ARGS; bench-load: $LOAD_ARGS"
@@ -125,7 +132,7 @@ cat "$OUT/env.txt"
 
 measure() { # <side: a|b> <root> <run>
   local side="$1" root="$2" i="$3" systems="mesa_socket,mesa_inproc,sqlite"
-  if [ "$side" = b ] || [ -z "$OLD_FEATURES" ]; then
+  if [ "$side" = b ] || [ "$OLD_HAS_SPIN" = 1 ]; then
     systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"
   fi
   local R="$OUT/$side/run$i"
