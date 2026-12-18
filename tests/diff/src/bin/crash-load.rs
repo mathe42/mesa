@@ -25,7 +25,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    let threads = value("--threads").and_then(|v| v.parse().ok()).unwrap_or(4);
+    let threads = value("--threads").and_then(|v| v.parse().ok()).unwrap_or(8);
     let seconds = value("--seconds")
         .and_then(|v| v.parse().ok())
         .unwrap_or(120);

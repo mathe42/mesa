@@ -25,7 +25,8 @@ use mesa_proto::payload::decode;
 use todo_client::{Priority, TodoClient, TodosId, method as m};
 
 const ROUNDS: u32 = 3;
-const THREADS: u32 = 4;
+/// Eight writers, so the writer thread commits in groups (ADR 0023).
+const THREADS: u32 = 8;
 
 fn todo_server_exe() -> PathBuf {
     let exe = repo_root()

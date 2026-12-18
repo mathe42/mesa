@@ -9,6 +9,7 @@
 
 pub mod compat;
 pub mod crash;
+pub mod group;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -292,19 +293,7 @@ impl<E: Exchange> Run<E> {
     }
 
     fn generated(&self, rid: RequestId, r: &Resolved) -> Outcome {
-        let c = &self.client;
-        let id = |v: u64| Some(Value::Id(v));
-        match r {
-            Resolved::CreateList(t) => client_txn(c.create_list(rid, t), |k: ListsId| id(k.0)),
-            Resolved::AddTodo(l, t, p, d) => client_txn(
-                c.add_todo(rid, ListsId(*l), t, *p, *d),
-                |k: TodosId| id(k.0),
-            ),
-            Resolved::SetDone(k, d) => client_txn(c.set_done(rid, TodosId(*k), *d), |()| None),
-            Resolved::RenameTodo(k, t) => client_txn(c.rename_todo(rid, TodosId(*k), t), |()| None),
-            Resolved::DeleteTodo(k) => client_txn(c.delete_todo(rid, TodosId(*k)), |()| None),
-            Resolved::DeleteList(k) => client_txn(c.delete_list(rid, ListsId(*k)), |()| None),
-        }
+        generated(&self.client, rid, r)
     }
 
     /// Runs one step on both sides; panics with the log on a difference.
@@ -394,6 +383,22 @@ impl<E: Exchange> Run<E> {
             "{op}({args:?}): Server und Referenz weichen ab\nFolge:\n  {}",
             self.log.join("\n  ")
         );
+    }
+}
+
+/// A transaction through the generated client of one thread.
+fn generated<E: Exchange>(c: &TodoClient<E>, rid: RequestId, r: &Resolved) -> Outcome {
+    let id = |v: u64| Some(Value::Id(v));
+    match r {
+        Resolved::CreateList(t) => client_txn(c.create_list(rid, t), |k: ListsId| id(k.0)),
+        Resolved::AddTodo(l, t, p, d) => client_txn(
+            c.add_todo(rid, ListsId(*l), t, *p, *d),
+            |k: TodosId| id(k.0),
+        ),
+        Resolved::SetDone(k, d) => client_txn(c.set_done(rid, TodosId(*k), *d), |()| None),
+        Resolved::RenameTodo(k, t) => client_txn(c.rename_todo(rid, TodosId(*k), t), |()| None),
+        Resolved::DeleteTodo(k) => client_txn(c.delete_todo(rid, TodosId(*k)), |()| None),
+        Resolved::DeleteList(k) => client_txn(c.delete_list(rid, ListsId(*k)), |()| None),
     }
 }
 
