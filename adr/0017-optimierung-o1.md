@@ -36,6 +36,8 @@ Option 2. Im Einzelnen:
    - `bench-compare` vergleicht zwei Ergebnisse.
 2. **Maßgeblich für O1 ist Windows**, lokal auf dem Laptop. Verglichen werden der alte Stand (85825c8) und der neue im A/B-Wechsel, in derselben Sitzung, mit 3 Läufen. Gemessen werden Mesa im Prozess, Mesa über den Socket mit und ohne aktives Warten, und SQLite als feste Vergleichsgröße.
    - PostgreSQL wird in O1 nicht gemessen.
+   - Gemessen wird im aktuellen Zustand des Rechners, ohne auf ruhige Bedingungen zu warten; Last und Energieschema stehen in `env.txt`.
+   - **Die Zahlen von O1 sind nur Vergleichswerte zwischen altem und neuem Stand, keine Aussage im Sinne des 25×-Ziels.** Die exakte, maßgebliche Messung folgt am Ende der Optimierungsphase.
    - Die Container-Skripte aus S6 bleiben unverändert und lauffähig.
 3. **Befehlszahlen** gibt es unter Windows nicht. Sie kommen aus der CI unter Linux (Valgrind/cachegrind, nur im Runner installiert) und werden mit einer Grundlinie unter `benches/baseline/` verglichen.
    - Die Grundlinie wird nur in eigenen, begründeten Commits und nur mit Freigabe des Nutzers geändert (E9).
