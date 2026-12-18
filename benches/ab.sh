@@ -100,7 +100,11 @@ machine() {
 
 {
   echo "A/B-Vergleich (ADR 0017): nur Vergleichswerte, keine Aussage zum 25x-Ziel"
-  echo "Alt: $OLD_COMMIT (benches/ von neu, ohne Feature spin)"
+  if [ -z "$OLD_FEATURES" ]; then
+    echo "Alt: $OLD_COMMIT (benches/ von neu, mit Feature spin)"
+  else
+    echo "Alt: $OLD_COMMIT (benches/ von neu, ohne Feature spin)"
+  fi
   echo "Neu: $NEW_COMMIT"
   echo "Läufe: $RUNS, abwechselnd; criterion: $BENCH_ARGS; bench-load: $LOAD_ARGS"
   echo "System: $(uname -a)"

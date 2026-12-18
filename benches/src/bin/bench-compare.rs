@@ -220,6 +220,11 @@ fn main() -> std::process::ExitCode {
         }
         println!();
 
+        // The criteria of O1 compare a state before O1 (no spin on the old
+        // side); for later states the ADR of the step names its own.
+        if a.keys().any(|k| k.0 == "mesa_socket_nospin") {
+            return Ok(());
+        }
         println!("### Abnahme von O1 (ADR 0017)");
         println!();
         let get = |side: &Loads, s: &str, c: &str, n: usize| med(side, s, c, n);
