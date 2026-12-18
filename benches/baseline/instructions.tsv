@@ -1,7 +1,7 @@
 # Instructions per call of benches/instructions.sh (Valgrind, Linux, CI job
 # `instructions`). One line per series: `series<TAB>instructions_per_call`.
 # Changes only in commits of their own, with a reason and the approval of
-# the user (ADR 0017, E9). Still empty: the first values come from CI.
+# the user (ADR 0017, E9). First values: CI run 50290204016 on 180c9c6.
 direkt_get_todo	3655
 direkt_open_todos_klein	18695
 direkt_open_todos_gross	1169890
