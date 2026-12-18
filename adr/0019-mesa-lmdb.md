@@ -1,6 +1,6 @@
 # 0019 – Eigene LMDB-Bindung `mesa-lmdb` statt heed (Etappe O2b)
 
-**Status:** Entwurf (Freigabe des Nutzers am 2026-12-18: „unsafe vorsichtig zu nutzen ist ok“)  
+**Status:** Entwurf (Freigabe des Nutzers am 2026-12-18: „unsafe vorsichtig zu nutzen ist ok“; gebaut und gemessen, Befunde B1–B7 warten auf Bestätigung)  
 **Datum:** 2026-12-18  
 **Bezug:** ADR 0013 (Frage 1, `unsafe` für LMDB), ADR 0018 (Befund B1), `spec/storage.md` (Abschnitt 1)
 
@@ -80,6 +80,56 @@ Option 3.
 - Eine schmale eigene Bindung ist kleiner als heed und hat genau eine Stelle mit `unsafe`.
 - reset/renew ist der Grund für den Schritt; mit heed geht es nicht.
 - Dieselbe `lmdb-master-sys` in derselben Version und dieselben Flags halten die Datei kompatibel.
+
+## Befunde beim Bau
+
+- **B1 – Nachweis der Serverabhängigkeiten:** `tests/diff/tests/evidence.rs` erlaubt dem Server nur bestimmte Mesa-Crates. `mesa-lmdb` steht jetzt mit auf der Liste, als Ersatz für heed. Die verbotenen Compiler-Crates sind unverändert.
+- **B2 – `mdb_strerror` unter Windows:** Für Systemfehler gibt die Funktion einen Zeiger in einen Puffer auf ihrem eigenen Stapel zurück („funktioniert, solange niemand mehr als 4 KiB Stapel braucht“). Für Rust ist das ein hängender Zeiger. `mesa-lmdb` nutzt `mdb_strerror` deshalb nur für die eigenen Codes von LMDB (statische Tabelle). Systemfehler zeigt es über `std::io::Error`.
+- **B3 – `mdb_dbi_open` nur aus einer Transaktion zur Zeit:** Das verlangt LMDB je Prozess. Die Transaktion, die zuerst eine Datenbank öffnet, hält dafür eine Sperre der Umgebung bis zu ihrem Ende. Eine zweite bekommt `Error::DbiBusy` statt eines Datenwettlaufs. Mesa öffnet Datenbanken nur beim Start.
+- **B4 – Ohne aktives Warten gibt eine Verbindung ihre Lesetransaktion vor jedem Lesen frei,** weil dann jedes Lesen blockieren kann. B1 aus ADR 0018 wirkt deshalb nur mit aktivem Warten (Standard). Bei `--spin-us 0` bleibt es bei einer Transaktion je Abfrage.
+- **B5 – Messung:** Die Reihen `im_prozess_*` gehen über `Dispatcher::exchange` und nehmen je Aufruf eine eigene Transaktion. Der Gewinn aus B1 zeigt sich dort nicht. Neu sind deshalb `server_*` (eigene Transaktion) und `verbindung_*` (gehaltene Transaktion). `ab.sh` nimmt mit `OLD_FEATURES` eine Feature-Auswahl für den alten Stand.
+- **B6 – Hinweis aus der O3-Planung:** `MDB_MAP_FULL` ist ein eigener Fehlerfall (`Error::MapFull`). Der Cursor gibt Schlüssel und Wert ohne Kopie und ohne `Box<dyn Iterator>` heraus. `stat` je Datenbank und `env_copy` mit `MDB_CP_COMPACT` sind nicht gebaut (nichts auf Vorrat). Beides ist klein und kann mit O3 kommen.
+- **B7 – Fixture:** Der eingecheckte Speicher (88 KiB) wurde unter Linux in einem Bind-Mount des Windows-Laufwerks erzeugt und wird unter Windows und Linux gelesen. Die Datei ist nicht vom Betriebssystem abhängig (64 Bit, Little Endian, Seiten zu 4 KiB).
+
+## Ergebnis
+
+**Befehle je Aufruf.** Valgrind, kleiner Datensatz, CI-Job im Container `ubuntu:24.04` nachgestellt; maßgeblich ist die CI.
+
+| Reihe | alt 94974cf (heed) | neu | Grundlinie |
+| --- | ---: | ---: | ---: |
+| `direkt_get_todo` | 3 618 | 3 613 | 3 588 |
+| `direkt_open_todos_klein` | 18 298 | 17 724 | 18 270 |
+| `direkt_open_todos_gross` | 1 135 895 | 1 110 959 | 1 136 093 |
+| `leer_im_prozess` | 1 302 | 1 324 | 1 303 |
+| `im_prozess_get_todo` | 5 106 | 5 086 | 5 109 |
+| `im_prozess_open_todos_klein` | 23 638 | 23 218 | 23 687 |
+| `im_prozess_open_todos_gross` | 1 561 389 | 1 543 794 | 1 564 358 |
+| `server_get_todo` | 3 953 | 3 965 | – |
+| `verbindung_get_todo` (reset/renew) | – | 3 456 | – |
+| `server_open_todos_klein` | 17 750 | 17 211 | – |
+| `verbindung_open_todos_klein` | – | 16 695 | – |
+| `server_open_todos_gross` | 1 048 659 | 1 019 457 | – |
+| `verbindung_open_todos_gross` | – | 1 018 954 | – |
+
+Die gehaltene Lesetransaktion spart etwa 510 Befehle je Abfrage (`get_todo` −13 %). Die Bindung selbst spart bei Scans 2–3 %. Keine Reihe liegt mehr als 3 % über der Grundlinie. `leer_im_prozess` liegt +1,6 % darüber, im Rahmen der Schwankung zwischen zwei Läufen.
+
+**A/B unter Windows:**
+- Alt 94974cf gegen neu e9c4bf8, `OLD_FEATURES="--no-default-features --features spin"`, 3 abwechselnde Läufe.
+- Rohdaten und `compare.md` liegen in `benches/results/2026-12-18-o2b-windows/`.
+- Grundlast meist unter 20 %, Takt 82–91 %.
+- SQLite liegt zwischen den Seiten meist bei 0,95–1,10.
+- Nur Vergleichswerte.
+
+| Messgröße | alt | neu | neu / alt |
+| --- | ---: | ---: | ---: |
+| `get_todo` im Prozess (criterion) | 1,15 µs | 0,89 µs | 0,77 |
+| `get_todo` Socket (criterion) | 5,95 µs | 5,61 µs | 0,94 |
+| `get_todo` Socket, 1 Client, p50 | 6,41 µs | 5,42 µs | 0,85 |
+| `get_todo` Socket, Durchsatz 1 / 4 / 8 Clients | | | 1,26 / 1,19 / 1,14 |
+| `open_todos_gross` im Prozess (criterion) | 339,6 µs | 245,2 µs | 0,72 |
+| `open_todos_gross` Socket (criterion) | 422,3 µs | 356,6 µs | 0,84 |
+
+Kein Socket-Fall ist im Durchsatz langsamer. Nur `get_todo` ohne aktives Warten mit 1 Client liegt bei 0,99.
 
 ## Folgen
 
