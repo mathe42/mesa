@@ -274,3 +274,55 @@ fn many_readers_and_one_writer() {
     let r = env.read_txn().unwrap();
     assert_eq!(r.prefix(db, b"k/").unwrap().count() as u32, COMMITS);
 }
+
+/// What the group commit relies on (ADR 0023): a nested transaction that
+/// runs out of map space is aborted and leaves its parent as it was; the
+/// parent goes on, and its commit takes everything or nothing.
+#[test]
+fn map_full_in_a_nested_transaction_leaves_the_parent_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::open(dir.path(), 256 << 10, 4).unwrap();
+    let db = create(&env, "t");
+    let mut parent = env.write_txn().unwrap();
+    parent.put(db, b"parent", b"p").unwrap();
+    let mut n = 0u32;
+    let mut children = 0;
+    loop {
+        let mut child = parent.nested().unwrap();
+        let mut full = false;
+        for _ in 0..4 {
+            n += 1;
+            match child.put(db, &n.to_be_bytes(), &[7u8; 700]) {
+                Ok(()) => {}
+                Err(e) => {
+                    assert_eq!(e, Error::MapFull);
+                    full = true;
+                    break;
+                }
+            }
+        }
+        if full {
+            child.abort();
+            break;
+        }
+        child.commit().unwrap();
+        children += 1;
+    }
+    assert!(children > 0);
+    // The parent still sees its own writes and those of committed children,
+    // and can write more.
+    assert_eq!(parent.get(db, b"parent").unwrap(), Some(&b"p"[..]));
+    assert!(parent.get(db, &1u32.to_be_bytes()).unwrap().is_some());
+    parent.put(db, b"after", b"a").unwrap();
+    let committed = parent.commit();
+    let r = env.read_txn().unwrap();
+    let entries = r.iter(db, b"").unwrap().count();
+    match committed {
+        // Everything of the committed children, nothing of the aborted one.
+        Ok(()) => assert_eq!(entries, children * 4 + 2),
+        Err(e) => {
+            assert_eq!(e, Error::MapFull);
+            assert_eq!(entries, 0, "a failed commit leaves nothing");
+        }
+    }
+}
