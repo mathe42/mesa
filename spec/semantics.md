@@ -1,6 +1,6 @@
 # Semantik der MVP-Bausteine
 
-Stand: O3, L-IR v2 und P-IR v1, MVP-Konzept 0.3, ADR 0010, 0013, 0014 und 0020.
+Stand: O3, L-IR v2 und P-IR v2, MVP-Konzept 0.3, ADR 0010, 0013, 0014 und 0020.
 
 Dieses Dokument legt fest, was jede Abfrage und jede Transaktion bedeutet. Es beschreibt die Bedeutung über der L-IR, weil sie die feste Grenze zwischen Frontend und allem dahinter ist (Konzept, Abschnitte 5 und 11). Der Referenzinterpreter `mesa-ref` setzt dieses Dokument wörtlich und ohne Optimierung um. Der generierte Server muss in S4 dieselben Ergebnisse liefern (Differentialtest). Widersprechen sich Dokument und Interpreter, ist das ein Fehler in einem von beiden und wird geklärt, nicht still angepasst.
 
@@ -115,7 +115,7 @@ Eine Transaktion hat außerdem `aborts` (die Abbruchnamen in der Reihenfolge des
 - Die L-IR der TODO-App liegt als `tests/lir/todo.lir.json` im Repo. Jede Änderung der Absenkung zeigt sich dort.
 - v2 (O3, ADR 0020): Indizes haben das Feld `include`.
 
-### 3.7 P-IR v1
+### 3.7 P-IR v2
 
 Die P-IR beschreibt, wie eine Operation berechnet wird. `mesa_ir::pir::lower` leitet sie aus der L-IR ab, eins zu eins, weil es im MVP genau einen Plan gibt. Der Codegenerator liest nur die P-IR und schreibt ihre Schritte der Reihe nach aus. Alle Entscheidungen über die Bedeutung fallen in der Absenkung, nicht im Generator. `mesa explain` zeigt beide Formen.
 
@@ -125,6 +125,9 @@ Die P-IR beschreibt, wie eine Operation berechnet wird. `mesa_ir::pir::lower` le
 | --- | --- | --- |
 | `Fetch table key` | `Get` | die Zeile mit diesem Schlüssel aus `t/<tabelle>` |
 | `PrefixScan index key=[…]` | `IndexScan` | alle Einträge von `i/…` oder `iu/…` (`unique`), deren Schlüssel mit der Kodierung der Präfixwerte beginnt, danach `FetchRow` |
+| `IndexOnly index key=[…]`, `Entry [...]` | `IndexScan` | dieselben Einträge in derselben Reihenfolge, aber jeder Record kommt aus dem Eintrag allein, ohne `FetchRow` (ADR 0020). `Entry` nennt je Spalte der Projektion ihren Ort: `rowkey`, `key(n, kodierung)` (Feld n des Indexschlüssels) oder `include(n)` (Feld n der `include`-Felder im Wert) |
+
+**Wann `IndexOnly`.** Die Absenkung wählt `IndexOnly` statt `PrefixScan` mit `FetchRow`, wenn die Abfrage keinen `filter` hat und jede Spalte ihrer Projektion der Zeilenschlüssel, ein Feld des Indexschlüssels fester Breite (also kein `str`) oder ein `include`-Feld des Index ist. Das Ergebnis ist dasselbe; nur der Weg ist kürzer. Abfragen mit Filter lesen in P-IR v2 immer die Zeile.
 
 Jeder Präfixwert trägt seine Schlüsselkodierung (`id`, `bool`, `str`, …). `Filter` verwirft Zeilen, bevor `Take` zählt. `exists(…)` wird zu einer Quelle ohne Filter und ohne Dekodieren der Zeile: Ein Schlüssel oder ein Indexeintrag genügt.
 
@@ -133,10 +136,10 @@ Jeder Präfixwert trägt seine Schlüsselkodierung (`id`, `bool`, `str`, …). `
 | Schritt | Prüfungen |
 | --- | --- |
 | `Insert` | `NextId`, Zeile bilden, `CheckRef` für jedes `ref`-Feld, `CheckUnique` für jeden eindeutigen Index, `PutRow` mit allen Indizes |
-| `Update` | `CheckRef` für jedes geänderte `ref`-Feld, `CheckUnique` für jeden eindeutigen Index mit einem geänderten Feld (die eigene Zeile zählt nicht), `PutRow` mit `reindex` = den Indizes mit einem geänderten Feld |
+| `Update` | `CheckRef` für jedes geänderte `ref`-Feld, `CheckUnique` für jeden eindeutigen Index mit einem geänderten Feld (die eigene Zeile zählt nicht), `PutRow` mit `reindex` = den Indizes mit einem geänderten Feld im Schlüssel (ihr Eintrag wandert und wird samt Wert neu geschrieben) und `rewrite` = den übrigen Indizes mit einem geänderten `include`-Feld (ihr Eintrag bleibt, nur der Wert wird neu geschrieben; ab P-IR v2) |
 | `Delete` | `CheckNoRefs` für jedes `ref`-Feld irgendeiner Tabelle auf diese Tabelle, über den Index, der mit dem Feld beginnt (M2304), dann `DeleteRow` mit allen Indizes |
 
-Ein `Guard` hat in P-IR v1 keinen Plan. Die Absenkung lehnt ihn ab, statt ihn still zu übergehen.
+Ein `Guard` hat in P-IR v2 keinen Plan. Die Absenkung lehnt ihn ab, statt ihn still zu übergehen.
 
 ## 4. Abfragen
 

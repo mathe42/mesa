@@ -210,8 +210,11 @@ fn query(
         .record(&q.record)
         .ok_or_else(|| CodegenError(format!("unbekannter Record `{}`", q.record)))?;
     let rec = camel(&record.name);
-    let (table_name, access) = match &q.source {
-        Source::Fetch { table, .. } | Source::PrefixScan { table, .. } => (table, &q.source),
+    let fetched = fetching(&q.source);
+    let (table_name, access) = match &fetched {
+        Source::Fetch { table, .. }
+        | Source::PrefixScan { table, .. }
+        | Source::IndexOnlyScan { table, .. } => (table, &fetched),
     };
     let table = schema
         .table(table_name)
@@ -421,7 +424,7 @@ fn query_into(
         q.name,
         snake(&q.name)
     ));
-    let body = match (&q.source, q.take) {
+    let body = match (&fetching(&q.source), q.take) {
         (Source::Fetch { key, .. }, Take::One) => {
             let key = plain.owned(key)?;
             quote! {
@@ -657,6 +660,9 @@ fn txn(schema: &lir::Schema, t: &TxnPlan, args: &Ident) -> Result<TokenStream, C
                 set,
                 checks,
                 reindex,
+                // Index values come with format version 2 (ADR 0020); until
+                // the runtime writes them, an entry has no value to rewrite.
+                rewrite: _,
             } => {
                 let def = table_of(table)?;
                 let row = row_type(table);
@@ -846,4 +852,26 @@ fn write_checks(
             })
         })
         .collect()
+}
+
+/// The source as the generator writes it out. Until the runtime stores the
+/// values of `include` (ADR 0020, format version 2), an `IndexOnlyScan` is
+/// generated as the `PrefixScan` with `FetchRow` it replaces: the same
+/// rows in the same order, read from the table.
+fn fetching(source: &Source) -> Source {
+    match source {
+        Source::IndexOnlyScan {
+            table,
+            index,
+            unique,
+            key,
+            ..
+        } => Source::PrefixScan {
+            table: table.clone(),
+            index: index.clone(),
+            unique: *unique,
+            key: key.clone(),
+        },
+        other => other.clone(),
+    }
 }

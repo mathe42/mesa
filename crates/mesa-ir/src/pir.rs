@@ -1,4 +1,4 @@
-//! P-IR version 1: the physical intermediate representation.
+//! P-IR version 2: the physical intermediate representation.
 //!
 //! The L-IR says *what* an operation computes, the P-IR says *how*: which
 //! key or index prefix is read, which built-in checks run in which order,
@@ -19,7 +19,7 @@ use crate::lir::{
 };
 
 /// The P-IR format version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// All operations of a module as plans, in source order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +79,38 @@ pub enum Source {
         unique: bool,
         key: Vec<KeyPart>,
     },
+    /// Like `PrefixScan`, but each record comes from the index entry alone,
+    /// without `FetchRow` (P-IR v2, ADR 0020). Chosen for a query without
+    /// filter whose every column lies in the entry: the row key, a field of
+    /// the index key with fixed width, or an `include` field.
+    IndexOnlyScan {
+        table: String,
+        index: String,
+        unique: bool,
+        key: Vec<KeyPart>,
+        /// Where each column of the projection lies, in record order.
+        columns: Vec<EntryColumn>,
+    },
+}
+
+/// A column of the projection in an index entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryColumn {
+    pub field: String,
+    pub at: EntryAt,
+}
+
+/// Where a column lies in an index entry (`spec/storage.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryAt {
+    /// The row key: appended to the key of `i/`, first in the value of
+    /// `iu/`.
+    RowKey,
+    /// Field `n` (from 0) of the index key, of fixed width; `enc` is never
+    /// `Str`.
+    Key { n: usize, enc: KeyEnc },
+    /// Field `n` (from 0) of the `include` fields in the entry value.
+    Include { n: usize },
 }
 
 /// One field of an index key with its encoding (`spec/keys.md`).
@@ -170,8 +202,12 @@ pub enum Step {
         key: Expr,
         set: Vec<FieldExpr>,
         checks: Vec<Check>,
-        /// Indexes with a field in `set`; only their entries can move.
+        /// Indexes with a field of their key in `set`; only their entries
+        /// can move. Their entries are written anew, values included.
         reindex: Vec<String>,
+        /// Indexes not in `reindex` with an `include` field in `set`: their
+        /// entry stays, its value is written anew (P-IR v2, ADR 0020).
+        rewrite: Vec<String>,
     },
     /// Reads the row with `key` (it exists, M2207), runs the checks and
     /// removes the row and all its index entries.
@@ -201,7 +237,7 @@ pub enum Check {
     },
 }
 
-/// L-IR that has no plan in P-IR v1. The checker never produces it, so this
+/// L-IR that has no plan in P-IR v2. The checker never produces it, so this
 /// is a bug in the frontend or a newer L-IR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LowerError {
@@ -279,10 +315,15 @@ impl Cx<'_> {
             lir::Rel::Filter { input, cond } => (Some(self.cond(cond)?), input.as_ref()),
             other => (None, other),
         };
-        let source = self.source(access)?;
+        let mut source = self.source(access)?;
         match (&take, &source) {
             (Take::One, Source::Fetch { .. }) | (Take::Limit(_), Source::PrefixScan { .. }) => {}
             _ => return self.err("Rückgabe passt nicht zum Zugriff"),
+        }
+        if filter.is_none()
+            && let Some(covered) = self.index_only(&source, fields)?
+        {
+            source = covered;
         }
         Ok(QueryPlan {
             name: q.name.clone(),
@@ -337,6 +378,65 @@ impl Cx<'_> {
             lir::Rel::Guard { .. } => self.err("`Guard` hat im MVP keinen Plan"),
             _ => self.err("erwartet `Get` oder `IndexScan`"),
         }
+    }
+
+    /// The scan as `IndexOnlyScan`, if every column of `fields` lies in
+    /// the index entry (ADR 0020); `None` keeps `PrefixScan` with
+    /// `FetchRow`.
+    fn index_only(
+        &self,
+        source: &Source,
+        fields: &[FieldExpr],
+    ) -> Result<Option<Source>, LowerError> {
+        let Source::PrefixScan {
+            table,
+            index,
+            unique,
+            key,
+        } = source
+        else {
+            return Ok(None);
+        };
+        let t = self.table(table)?;
+        let Some(ix) = t.index(index) else {
+            return self.err(format!("unbekannter Index `{table}.{index}`"));
+        };
+        let mut columns = Vec::new();
+        for fe in fields {
+            let col = match &fe.value {
+                Expr::Col(c) => c,
+                Expr::Some(inner) => match inner.as_ref() {
+                    Expr::Col(c) => c,
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            };
+            let at = if *col == t.key {
+                EntryAt::RowKey
+            } else if let Some(n) = ix.fields.iter().position(|f| f == col) {
+                match self.key_enc(t, col)? {
+                    KeyEnc::Str => return Ok(None),
+                    enc => EntryAt::Key { n, enc },
+                }
+            } else if let Some(n) = ix.include.iter().position(|f| f == col) {
+                EntryAt::Include { n }
+            } else {
+                return Ok(None);
+            };
+            if !columns.iter().any(|c: &EntryColumn| c.field == *col) {
+                columns.push(EntryColumn {
+                    field: col.clone(),
+                    at,
+                });
+            }
+        }
+        Ok(Some(Source::IndexOnlyScan {
+            table: table.clone(),
+            index: index.clone(),
+            unique: *unique,
+            key: key.clone(),
+            columns,
+        }))
     }
 
     fn key_enc(&self, t: &lir::Table, field: &str) -> Result<KeyEnc, LowerError> {
@@ -424,10 +524,18 @@ impl Cx<'_> {
             lir::Stmt::Update { table, key, set } => {
                 let t = self.table(table)?;
                 let changed: Vec<&str> = set.iter().map(|fe| fe.field.as_str()).collect();
+                let touches =
+                    |fields: &[String]| fields.iter().any(|f| changed.contains(&f.as_str()));
                 let reindex = t
                     .indexes
                     .iter()
-                    .filter(|ix| ix.fields.iter().any(|f| changed.contains(&f.as_str())))
+                    .filter(|ix| touches(&ix.fields))
+                    .map(|ix| ix.name.clone())
+                    .collect();
+                let rewrite = t
+                    .indexes
+                    .iter()
+                    .filter(|ix| !touches(&ix.fields) && touches(&ix.include))
                     .map(|ix| ix.name.clone())
                     .collect();
                 Step::Update {
@@ -436,6 +544,7 @@ impl Cx<'_> {
                     set: set.clone(),
                     checks: self.write_checks(t, &changed)?,
                     reindex,
+                    rewrite,
                 }
             }
             lir::Stmt::Delete { table, key } => {

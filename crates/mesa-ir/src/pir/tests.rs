@@ -198,10 +198,123 @@ fn text_form() {
     let (_, pir) = todo();
     assert_eq!(
         query(&pir, "open_todos").to_string(),
-        "Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:43:1\n\
+        "Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1\n\
          \x20 PrefixScan  index=todos.by_list  key=[id($list), bool(false)]\n\
          \x20 FetchRow    table=todos\n\
          \x20 Project     TodoRow [id, title, done, priority, due, created]\n\
          \x20 Take        500\n"
     );
+}
+
+/// The TODO app with `include` on `todos.by_list` (ADR 0020).
+fn todo_with_include(include: &[&str]) -> Module {
+    let mut lir = Lir::from_json(TODO_LIR).expect("golden L-IR loads");
+    let todos = lir
+        .schema
+        .tables
+        .iter_mut()
+        .find(|t| t.name == "todos")
+        .unwrap();
+    todos.indexes[0].include = include.iter().map(|f| f.to_string()).collect();
+    lower(&lir).expect("lowers")
+}
+
+#[test]
+fn covered_queries_read_the_index_only() {
+    let pir = todo_with_include(&["title", "priority", "due"]);
+    let q = query(&pir, "open_todos");
+    let Source::IndexOnlyScan {
+        table,
+        index,
+        unique,
+        key,
+        columns,
+    } = &q.source
+    else {
+        panic!("{:?}", q.source);
+    };
+    assert_eq!(
+        (table.as_str(), index.as_str(), *unique),
+        ("todos", "by_list", false)
+    );
+    assert_eq!(key.len(), 2);
+    let col = |field: &str, at: EntryAt| EntryColumn {
+        field: field.into(),
+        at,
+    };
+    assert_eq!(
+        columns,
+        &vec![
+            col("id", EntryAt::RowKey),
+            col("title", EntryAt::Include { n: 0 }),
+            col(
+                "done",
+                EntryAt::Key {
+                    n: 1,
+                    enc: KeyEnc::Bool
+                }
+            ),
+            col("priority", EntryAt::Include { n: 1 }),
+            col("due", EntryAt::Include { n: 2 }),
+            col(
+                "created",
+                EntryAt::Key {
+                    n: 2,
+                    enc: KeyEnc::Timestamp
+                }
+            ),
+        ]
+    );
+    assert!(matches!(
+        query(&pir, "done_todos").source,
+        Source::IndexOnlyScan { .. }
+    ));
+    // A filter keeps the row fetch (E10), and so does a string in the key.
+    assert!(matches!(
+        query(&pir, "urgent_todos").source,
+        Source::PrefixScan { .. }
+    ));
+    assert!(matches!(
+        query(&pir, "all_lists").source,
+        Source::PrefixScan { .. }
+    ));
+    assert!(query(&pir, "open_todos").to_string().contains(
+        "  IndexOnly   index=todos.by_list  key=[id($list), bool(false)]\n  Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]\n  Project"
+    ));
+}
+
+#[test]
+fn partly_covered_queries_fetch_the_row() {
+    let pir = todo_with_include(&["title"]);
+    assert!(matches!(
+        query(&pir, "open_todos").source,
+        Source::PrefixScan { .. }
+    ));
+}
+
+#[test]
+fn updates_rewrite_entries_whose_include_changes() {
+    let pir = todo_with_include(&["title", "priority", "due"]);
+    let update = |name: &str| match &txn(&pir, name).steps[..] {
+        [
+            ..,
+            Step::Update {
+                reindex, rewrite, ..
+            },
+        ] => (reindex.clone(), rewrite.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(update("rename_todo"), (vec![], vec!["by_list".to_string()]));
+    // The entry moves; moving writes its value anew.
+    assert_eq!(update("set_done"), (vec!["by_list".to_string()], vec![]));
+    assert!(
+        txn(&pir, "rename_todo")
+            .to_string()
+            .contains("PutRow      table=todos  reindex=[]  rewrite=[by_list]")
+    );
+    let plain = todo();
+    match &txn(&plain.1, "rename_todo").steps[..] {
+        [.., Step::Update { rewrite, .. }] => assert!(rewrite.is_empty()),
+        other => panic!("{other:?}"),
+    }
 }

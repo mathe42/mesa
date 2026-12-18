@@ -97,3 +97,34 @@ fn explain_errors() {
     );
     assert_eq!(out.status.code(), Some(1));
 }
+
+/// `explain` shows the warning M2501 on stderr and the plan that fetches
+/// each row; with the suggested `include`, no warning and `IndexOnly`
+/// (ADR 0020).
+#[test]
+fn explain_shows_the_covering_index() {
+    let dir = repo_root().join("tests/warn");
+    let out = mesa(&dir, &["explain", "open_todos", "m2501-abdeckend.mesa"]);
+    let plan = stdout(&out);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("warning[M2501]"), "{stderr}");
+    assert!(plan.contains("  FetchRow    table=todos\n"), "{plan}");
+
+    let out = mesa(
+        &dir,
+        &["explain", "open_todos", "m2501-abdeckend-behoben.mesa"],
+    );
+    let plan = stdout(&out);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        plan.contains(
+            "  IndexOnly   index=todos.by_list  key=[id($list), bool(false)]\n  Entry       [id = rowkey, title = include(0), done = key(1, bool), priority = include(1), due = include(2), created = key(2, timestamp)]\n"
+        ),
+        "{plan}"
+    );
+    assert!(!plan.contains("FetchRow"), "{plan}");
+}

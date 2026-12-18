@@ -1,11 +1,18 @@
 //! Text form of the P-IR, as shown by `mesa explain`.
 //!
 //! ```text
-//! Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:43:1
+//! Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1
 //!   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
 //!   FetchRow    table=todos
 //!   Project     TodoRow [id, title, done, priority, due, created]
 //!   Take        500
+//! ```
+//!
+//! With `include(title, priority, due)` the scan reads the entry alone:
+//!
+//! ```text
+//!   IndexOnly   index=todos.by_list  key=[id($list), bool(false)]
+//!   Entry       [id = rowkey, title = include(0), done = key(1, bool), …]
 //! ```
 
 use std::fmt;
@@ -68,6 +75,11 @@ impl fmt::Display for QueryPlan {
                 writeln!(f, "  {}", self.source)?;
                 writeln!(f, "  {:<11} table={table}", "FetchRow")?;
             }
+            Source::IndexOnlyScan { columns, .. } => {
+                writeln!(f, "  {}", self.source)?;
+                let columns: Vec<String> = columns.iter().map(ToString::to_string).collect();
+                writeln!(f, "  {:<11} [{}]", "Entry", columns.join(", "))?;
+            }
         }
         if let Some(cond) = &self.filter {
             writeln!(f, "  {:<11} {cond}", "Filter")?;
@@ -104,13 +116,23 @@ impl fmt::Display for Source {
                 index,
                 unique,
                 key,
+            }
+            | Source::IndexOnlyScan {
+                table,
+                index,
+                unique,
+                key,
+                ..
             } => {
                 let parts: Vec<String> = key.iter().map(ToString::to_string).collect();
                 let unique = if *unique { "  unique" } else { "" };
+                let name = match self {
+                    Source::IndexOnlyScan { .. } => "IndexOnly",
+                    _ => "PrefixScan",
+                };
                 write!(
                     f,
-                    "{:<11} index={table}.{index}{unique}  key=[{}]",
-                    "PrefixScan",
+                    "{name:<11} index={table}.{index}{unique}  key=[{}]",
                     parts.join(", ")
                 )
             }
@@ -118,18 +140,31 @@ impl fmt::Display for Source {
     }
 }
 
+impl fmt::Display for EntryColumn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.at {
+            EntryAt::RowKey => write!(f, "{} = rowkey", self.field),
+            EntryAt::Key { n, enc } => write!(f, "{} = key({n}, {})", self.field, enc_name(enc)),
+            EntryAt::Include { n } => write!(f, "{} = include({n})", self.field),
+        }
+    }
+}
+
+fn enc_name(enc: &KeyEnc) -> &'static str {
+    match enc {
+        KeyEnc::Bool => "bool",
+        KeyEnc::I64 => "i64",
+        KeyEnc::U64 => "u64",
+        KeyEnc::Timestamp => "timestamp",
+        KeyEnc::Str => "str",
+        KeyEnc::Enum(_) => "enum",
+        KeyEnc::Id(_) => "id",
+    }
+}
+
 impl fmt::Display for KeyPart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let enc = match &self.enc {
-            KeyEnc::Bool => "bool",
-            KeyEnc::I64 => "i64",
-            KeyEnc::U64 => "u64",
-            KeyEnc::Timestamp => "timestamp",
-            KeyEnc::Str => "str",
-            KeyEnc::Enum(_) => "enum",
-            KeyEnc::Id(_) => "id",
-        };
-        write!(f, "{enc}({})", self.value)
+        write!(f, "{}({})", enc_name(&self.enc), self.value)
     }
 }
 
@@ -226,13 +261,19 @@ impl fmt::Display for Step {
                 set,
                 checks,
                 reindex,
+                rewrite,
             } => {
                 writeln!(f, "  {:<11} table={table}  key={key}", "Update")?;
                 writeln!(f, "    {:<11} {{{}}}", "Set", assigns(set))?;
                 checks.iter().try_for_each(|c| c.fmt(f))?;
+                let rewrite = if rewrite.is_empty() {
+                    String::new()
+                } else {
+                    format!("  rewrite=[{}]", rewrite.join(", "))
+                };
                 writeln!(
                     f,
-                    "    {:<11} table={table}  reindex=[{}]",
+                    "    {:<11} table={table}  reindex=[{}]{rewrite}",
                     "PutRow",
                     reindex.join(", ")
                 )

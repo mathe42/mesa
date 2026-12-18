@@ -394,7 +394,7 @@ impl Wire for AllListsArgs {
 /// `todo.mesa:37:1` (all_lists)
 ///
 /// ```text
-/// Plan all_lists() -> Seq<ListRow>  // P-IR v1, todo.mesa:37:1
+/// Plan all_lists() -> Seq<ListRow>  // P-IR v2, todo.mesa:37:1
 ///   PrefixScan  index=lists.by_title  unique  key=[]
 ///   FetchRow    table=lists
 ///   Project     ListRow [id, title]
@@ -473,7 +473,7 @@ impl Wire for OpenTodosArgs {
 /// `todo.mesa:43:1` (open_todos)
 ///
 /// ```text
-/// Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:43:1
+/// Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1
 ///   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
 ///   FetchRow    table=todos
 ///   Project     TodoRow [id, title, done, priority, due, created]
@@ -559,7 +559,7 @@ impl Wire for DoneTodosArgs {
 /// `todo.mesa:49:1` (done_todos)
 ///
 /// ```text
-/// Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:49:1
+/// Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:49:1
 ///   PrefixScan  index=todos.by_list  key=[id($list), bool(true)]
 ///   FetchRow    table=todos
 ///   Project     TodoRow [id, title, done, priority, due, created]
@@ -645,7 +645,7 @@ impl Wire for UrgentTodosArgs {
 /// `todo.mesa:55:1` (urgent_todos)
 ///
 /// ```text
-/// Plan urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:55:1
+/// Plan urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:55:1
 ///   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
 ///   FetchRow    table=todos
 ///   Filter      priority == Priority.high
@@ -704,7 +704,7 @@ impl Wire for GetTodoArgs {
 /// `todo.mesa:62:1` (get_todo)
 ///
 /// ```text
-/// Plan get_todo(todo: Id<todos>) -> Option<TodoRow>  // P-IR v1, todo.mesa:62:1
+/// Plan get_todo(todo: Id<todos>) -> Option<TodoRow>  // P-IR v2, todo.mesa:62:1
 ///   Fetch       table=todos  key=$todo
 ///   Project     TodoRow [id, title, done, priority, due, created]
 ///   One         1
@@ -812,7 +812,7 @@ impl AbortCode for CreateListAbort {
 /// `todo.mesa:67:1` (create_list)
 ///
 /// ```text
-/// Plan create_list(title: str[..80]) -> Id<lists>  // P-IR v1, todo.mesa:67:1
+/// Plan create_list(title: str[..80]) -> Id<lists>  // P-IR v2, todo.mesa:67:1
 ///   If          $title == ""  Abort(EmptyTitle)
 ///   Insert      table=lists  as id
 ///     NextId      table=lists
@@ -926,7 +926,7 @@ impl AbortCode for AddTodoAbort {
 /// `todo.mesa:73:1` (add_todo)
 ///
 /// ```text
-/// Plan add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timestamp?) -> Id<todos>  // P-IR v1, todo.mesa:73:1
+/// Plan add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timestamp?) -> Id<todos>  // P-IR v2, todo.mesa:73:1
 ///   If          $title == ""  Abort(EmptyTitle)
 ///   Fetch       table=lists  key=$list  else Abort(ListNotFound)
 ///   Insert      table=todos  as id
@@ -1027,7 +1027,7 @@ impl AbortCode for SetDoneAbort {
 /// `todo.mesa:82:1` (set_done)
 ///
 /// ```text
-/// Plan set_done(todo: Id<todos>, done: bool)  // P-IR v1, todo.mesa:82:1
+/// Plan set_done(todo: Id<todos>, done: bool)  // P-IR v2, todo.mesa:82:1
 ///   Fetch       table=todos  key=$todo  else Abort(NotFound)
 ///   Update      table=todos  key=$todo
 ///     Set         {done = $done}
@@ -1128,7 +1128,7 @@ impl AbortCode for RenameTodoAbort {
 /// `todo.mesa:87:1` (rename_todo)
 ///
 /// ```text
-/// Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v1, todo.mesa:87:1
+/// Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v2, todo.mesa:87:1
 ///   If          $title == ""  Abort(EmptyTitle)
 ///   Fetch       table=todos  key=$todo  else Abort(NotFound)
 ///   Update      table=todos  key=$todo
@@ -1216,7 +1216,7 @@ impl AbortCode for DeleteTodoAbort {
 /// `todo.mesa:93:1` (delete_todo)
 ///
 /// ```text
-/// Plan delete_todo(todo: Id<todos>)  // P-IR v1, todo.mesa:93:1
+/// Plan delete_todo(todo: Id<todos>)  // P-IR v2, todo.mesa:93:1
 ///   Fetch       table=todos  key=$todo  else Abort(NotFound)
 ///   Delete      table=todos  key=$todo
 ///     DeleteRow   table=todos  all indexes
@@ -1299,7 +1299,7 @@ impl AbortCode for DeleteListAbort {
 /// `todo.mesa:98:1` (delete_list)
 ///
 /// ```text
-/// Plan delete_list(list: Id<lists>)  // P-IR v1, todo.mesa:98:1
+/// Plan delete_list(list: Id<lists>)  // P-IR v2, todo.mesa:98:1
 ///   Fetch       table=lists  key=$list  else Abort(NotFound)
 ///   If          exists(PrefixScan index=todos.by_list key=[id($list)])  Abort(NotEmpty)
 ///   Delete      table=lists  key=$list

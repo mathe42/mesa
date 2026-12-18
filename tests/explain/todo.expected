@@ -2,7 +2,7 @@ Query all_lists() -> Seq<ListRow>  // L-IR v2, todo.mesa:37:1
   Limit 100
     Project ListRow {id, title}
       IndexScan lists.by_title prefix()
-Plan all_lists() -> Seq<ListRow>  // P-IR v1, todo.mesa:37:1
+Plan all_lists() -> Seq<ListRow>  // P-IR v2, todo.mesa:37:1
   PrefixScan  index=lists.by_title  unique  key=[]
   FetchRow    table=lists
   Project     ListRow [id, title]
@@ -12,7 +12,7 @@ Query open_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2, todo.mesa:43:1
   Limit 500
     Project TodoRow {id, title, done, priority, due, created}
       IndexScan todos.by_list prefix(list_id = $list, done = false)
-Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:43:1
+Plan open_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:43:1
   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
   FetchRow    table=todos
   Project     TodoRow [id, title, done, priority, due, created]
@@ -22,7 +22,7 @@ Query done_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2, todo.mesa:49:1
   Limit 100
     Project TodoRow {id, title, done, priority, due, created}
       IndexScan todos.by_list prefix(list_id = $list, done = true)
-Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:49:1
+Plan done_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:49:1
   PrefixScan  index=todos.by_list  key=[id($list), bool(true)]
   FetchRow    table=todos
   Project     TodoRow [id, title, done, priority, due, created]
@@ -33,7 +33,7 @@ Query urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // L-IR v2, todo.mesa:55:1
     Project TodoRow {id, title, done, priority, due, created}
       Filter priority == Priority.high
         IndexScan todos.by_list prefix(list_id = $list, done = false)
-Plan urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:55:1
+Plan urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v2, todo.mesa:55:1
   PrefixScan  index=todos.by_list  key=[id($list), bool(false)]
   FetchRow    table=todos
   Filter      priority == Priority.high
@@ -43,7 +43,7 @@ Plan urgent_todos(list: Id<lists>) -> Seq<TodoRow>  // P-IR v1, todo.mesa:55:1
 Query get_todo(todo: Id<todos>) -> Option<TodoRow>  // L-IR v2, todo.mesa:62:1
   Project TodoRow {id, title, done, priority, due, created}
     Get todos $todo
-Plan get_todo(todo: Id<todos>) -> Option<TodoRow>  // P-IR v1, todo.mesa:62:1
+Plan get_todo(todo: Id<todos>) -> Option<TodoRow>  // P-IR v2, todo.mesa:62:1
   Fetch       table=todos  key=$todo
   Project     TodoRow [id, title, done, priority, due, created]
   One         1
@@ -52,7 +52,7 @@ Txn create_list(title: str[..80]) -> Id<lists>  // L-IR v2, todo.mesa:67:1
   If $title == "" Abort(EmptyTitle)
   let id = Insert lists {title = $title, created = now()}
   Return id
-Plan create_list(title: str[..80]) -> Id<lists>  // P-IR v1, todo.mesa:67:1
+Plan create_list(title: str[..80]) -> Id<lists>  // P-IR v2, todo.mesa:67:1
   If          $title == ""  Abort(EmptyTitle)
   Insert      table=lists  as id
     NextId      table=lists
@@ -66,7 +66,7 @@ Txn add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timest
   Get lists $list else Abort(ListNotFound)
   let id = Insert todos {list_id = $list, title = $title, done = false, priority = $priority, due = $due, created = now()}
   Return id
-Plan add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timestamp?) -> Id<todos>  // P-IR v1, todo.mesa:73:1
+Plan add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: timestamp?) -> Id<todos>  // P-IR v2, todo.mesa:73:1
   If          $title == ""  Abort(EmptyTitle)
   Fetch       table=lists  key=$list  else Abort(ListNotFound)
   Insert      table=todos  as id
@@ -79,7 +79,7 @@ Plan add_todo(list: Id<lists>, title: str[..200], priority: Priority, due: times
 Txn set_done(todo: Id<todos>, done: bool)  // L-IR v2, todo.mesa:82:1
   Get todos $todo else Abort(NotFound)
   Update todos $todo {done = $done}
-Plan set_done(todo: Id<todos>, done: bool)  // P-IR v1, todo.mesa:82:1
+Plan set_done(todo: Id<todos>, done: bool)  // P-IR v2, todo.mesa:82:1
   Fetch       table=todos  key=$todo  else Abort(NotFound)
   Update      table=todos  key=$todo
     Set         {done = $done}
@@ -89,7 +89,7 @@ Txn rename_todo(todo: Id<todos>, title: str[..200])  // L-IR v2, todo.mesa:87:1
   If $title == "" Abort(EmptyTitle)
   Get todos $todo else Abort(NotFound)
   Update todos $todo {title = $title}
-Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v1, todo.mesa:87:1
+Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v2, todo.mesa:87:1
   If          $title == ""  Abort(EmptyTitle)
   Fetch       table=todos  key=$todo  else Abort(NotFound)
   Update      table=todos  key=$todo
@@ -99,7 +99,7 @@ Plan rename_todo(todo: Id<todos>, title: str[..200])  // P-IR v1, todo.mesa:87:1
 Txn delete_todo(todo: Id<todos>)  // L-IR v2, todo.mesa:93:1
   Get todos $todo else Abort(NotFound)
   Delete todos $todo
-Plan delete_todo(todo: Id<todos>)  // P-IR v1, todo.mesa:93:1
+Plan delete_todo(todo: Id<todos>)  // P-IR v2, todo.mesa:93:1
   Fetch       table=todos  key=$todo  else Abort(NotFound)
   Delete      table=todos  key=$todo
     DeleteRow   table=todos  all indexes
@@ -108,7 +108,7 @@ Txn delete_list(list: Id<lists>)  // L-IR v2, todo.mesa:98:1
   Get lists $list else Abort(NotFound)
   If exists(IndexScan todos.by_list prefix(list_id = $list)) Abort(NotEmpty)
   Delete lists $list
-Plan delete_list(list: Id<lists>)  // P-IR v1, todo.mesa:98:1
+Plan delete_list(list: Id<lists>)  // P-IR v2, todo.mesa:98:1
   Fetch       table=lists  key=$list  else Abort(NotFound)
   If          exists(PrefixScan index=todos.by_list key=[id($list)])  Abort(NotEmpty)
   Delete      table=lists  key=$list

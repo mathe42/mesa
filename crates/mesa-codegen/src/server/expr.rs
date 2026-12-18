@@ -279,7 +279,12 @@ impl Scope<'_> {
                         let k = self.owned(key)?;
                         quote!(key_exists(#reader, &db.#t, #k)?)
                     }
+                    // `exists` never reads an entry's value; the lowering
+                    // only gives it a `PrefixScan`.
                     Source::PrefixScan {
+                        table, index, key, ..
+                    }
+                    | Source::IndexOnlyScan {
                         table, index, key, ..
                     } => {
                         let ix = index_field(table, index);
