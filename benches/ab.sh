@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# A/B comparison of two states in one session (ADR 0017), in Git Bash on
+# Windows or on Linux, without PostgreSQL:
+#
+#   benches/ab.sh <alter-commit> <ergebnisverzeichnis>
+#
+# The new side is the committed state (HEAD, clean working tree). The old
+# side is <alter-commit>, unpacked under target/ab/old with the benches/ of
+# HEAD, built without the feature `spin`; so both sides run the same
+# harness. Both use the data set prepared here. RUNS times, alternating
+# which side goes first: criterion (mesa_socket, mesa_inproc, sqlite) and
+# bench-load (the new side also with mesa_socket_nospin). At the end
+# bench-compare writes compare.md.
+#
+# The numbers are comparisons between the two states in the same session,
+# on the machine as it is (load and power plan in env.txt), not the
+# measurement of the 25x goal.
+#
+# Environment: RUNS (3), SIZE (full), BENCH_ARGS (criterion, default
+# "--warm-up-time 2 --measurement-time 4"), LOAD_ARGS (bench-load, default
+# "--warmup 3 --secs 6").
+set -euo pipefail
+
+OLD="${1:?Aufruf: benches/ab.sh <alter-commit> <ergebnisverzeichnis>}"
+OUT="${2:?Aufruf: benches/ab.sh <alter-commit> <ergebnisverzeichnis>}"
+RUNS="${RUNS:-3}"
+SIZE="${SIZE:-full}"
+BENCH_ARGS="${BENCH_ARGS:---warm-up-time 2 --measurement-time 4}"
+LOAD_ARGS="${LOAD_ARGS:---warmup 3 --secs 6}"
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+EXE=""
+WINDOWS=0
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) EXE=".exe"; WINDOWS=1 ;;
+esac
+cd "$ROOT"
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "ab.sh: der Arbeitsbaum ist nicht sauber; gemessen wird nur Eingechecktes" >&2
+  exit 1
+fi
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && { pwd -W 2> /dev/null || pwd; })"
+NEW_COMMIT="$(git rev-parse HEAD)"
+OLD_COMMIT="$(git rev-parse "$OLD")"
+OLD_ROOT="$ROOT/target/ab/old"
+
+echo "== Alter Stand $OLD_COMMIT nach $OLD_ROOT"
+rm -rf "$OLD_ROOT"
+mkdir -p "$OLD_ROOT"
+git archive "$OLD_COMMIT" | tar -x -C "$OLD_ROOT"
+rm -rf "$OLD_ROOT/benches"
+git archive HEAD benches | tar -x -C "$OLD_ROOT"
+
+build() { # <root> <features of benches>
+  (cd "$1" && cargo build --release -q -p mesa-cli \
+    && "./target/release/mesa$EXE" build examples/todo --release \
+    && cd benches && cargo build --release -q --bins --benches $2)
+}
+echo "== Bauen: alt"
+build "$OLD_ROOT" --no-default-features
+echo "== Bauen: neu"
+build "$ROOT" ""
+
+echo "== Daten"
+"$ROOT/target/release/bench-prepare$EXE" --size "$SIZE"
+DATA="$ROOT/target/bench/$SIZE"
+if [ "$WINDOWS" = 1 ]; then DATA="$(cd "$DATA" && pwd -W)"; fi
+
+# The state of the machine: power plan, mains power, load and clock.
+machine() {
+  echo "Zeit (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ "$WINDOWS" = 1 ]; then
+    powershell.exe -NoProfile -Command \
+      "\$l = 1..5 | ForEach-Object { (Get-CimInstance Win32_Processor).LoadPercentage; Start-Sleep -Milliseconds 800 }; \
+       'Grundlast (CPU-Auslastung, 5 Proben): ' + ((\$l | ForEach-Object { [string]\$_ + ' %' }) -join ', '); \
+       \$p = Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \"Name='_Total'\"; \
+       'Takt: ' + \$p.PercentProcessorPerformance + ' % des Nenntakts'; \
+       'Energieschema: ' + (powercfg /getactivescheme); \
+       \$b = Get-CimInstance Win32_Battery; \
+       'Akku: ' + \$b.EstimatedChargeRemaining + ' %, BatteryStatus ' + \$b.BatteryStatus + ' (2 = am Netz)'; \
+       \$a = Get-Process | Select-Object Id, Name, CPU; Start-Sleep -Seconds 3; \
+       \$z = Get-Process | Select-Object Id, Name, CPU; \
+       'Prozesse mit der meisten CPU-Zeit in 3 s: ' + ((\$z | ForEach-Object { \$i = \$_.Id; \$o = (\$a | Where-Object Id -eq \$i).CPU; \
+         [pscustomobject]@{ Name = \$_.Name; D = \$_.CPU - \$o } } | Where-Object D -gt 0 | Sort-Object D -Descending | \
+         Select-Object -First 5 | ForEach-Object { \$_.Name + ' ' + [math]::Round(\$_.D, 2) + ' s' }) -join ', ')" \
+      | tr -d '\r'
+  else
+    echo "Grundlast (loadavg): $(cat /proc/loadavg)"
+    if [ -r /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]; then
+      echo "Governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
+    fi
+  fi
+}
+
+{
+  echo "A/B-Vergleich (ADR 0017): nur Vergleichswerte, keine Aussage zum 25x-Ziel"
+  echo "Alt: $OLD_COMMIT (benches/ von neu, ohne Feature spin)"
+  echo "Neu: $NEW_COMMIT"
+  echo "Läufe: $RUNS, abwechselnd; criterion: $BENCH_ARGS; bench-load: $LOAD_ARGS"
+  echo "System: $(uname -a)"
+  if [ "$WINDOWS" = 1 ]; then
+    powershell.exe -NoProfile -Command \
+      "\$c = Get-CimInstance Win32_Processor; \$o = Get-CimInstance Win32_OperatingSystem; \
+       'CPU: ' + \$c.Name + ' (' + \$c.NumberOfCores + ' Kerne, ' + \$c.NumberOfLogicalProcessors + ' Threads)'; \
+       'OS: ' + \$o.Caption + ' ' + \$o.Version; \
+       'RAM: ' + [math]::Round(\$o.TotalVisibleMemorySize / 1MB, 1) + ' GiB'" | tr -d '\r'
+  else
+    echo "CPU: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //') ($(nproc) logische CPUs)"
+  fi
+  rustc -V
+  echo "== Vor dem ersten Lauf"
+  machine
+} > "$OUT/env.txt"
+cat "$OUT/env.txt"
+
+measure() { # <side: a|b> <root> <run>
+  local side="$1" root="$2" i="$3" systems="mesa_socket,mesa_inproc,sqlite"
+  if [ "$side" = b ]; then systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"; fi
+  local R="$OUT/$side/run$i"
+  mkdir -p "$R"
+  echo "== Lauf $i, Seite $side: criterion"
+  rm -rf "$root/target/criterion"
+  # shellcheck disable=SC2086
+  (cd "$root/benches" && MESA_BENCH_SIZE="$SIZE" MESA_BENCH_DIR="$DATA" MESA_BENCH_PG="" \
+    cargo bench -q --bench read $([ "$side" = a ] && echo --no-default-features) -- $BENCH_ARGS) \
+    2>&1 | tee "$R/criterion.txt"
+  (cd "$root/target/criterion" && find . -path '*/new/estimates.json' | while read -r f; do
+    mkdir -p "$R/criterion/$(dirname "$f")"
+    cp "$f" "$R/criterion/$f"
+  done)
+  echo "== Lauf $i, Seite $side: bench-load"
+  # shellcheck disable=SC2086
+  "$root/target/release/bench-load$EXE" --size "$SIZE" --dir "$DATA" --systems "$systems" $LOAD_ARGS \
+    | tee "$R/load.tsv"
+}
+
+for i in $(seq 1 "$RUNS"); do
+  { echo "== Vor Lauf $i"; machine; } | tee -a "$OUT/env.txt"
+  if [ $((i % 2)) = 1 ]; then
+    measure a "$OLD_ROOT" "$i"; measure b "$ROOT" "$i"
+  else
+    measure b "$ROOT" "$i"; measure a "$OLD_ROOT" "$i"
+  fi
+done
+{ echo "== Nach dem letzten Lauf"; machine; } | tee -a "$OUT/env.txt"
+
+"$ROOT/target/release/bench-compare$EXE" --dir "$OUT" | tee "$OUT/compare.md"
+echo "== fertig: $OUT"
