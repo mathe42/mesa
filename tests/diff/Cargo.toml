@@ -40,6 +40,8 @@ tempfile = "3"
 
 [dev-dependencies]
 serde_json = "1"
+# Writes a store of format version 1 for the migration test (ADR 0020).
+mesa-lmdb = { path = "../../crates/mesa-lmdb" }
 
 # Reads the import table of todo-server.exe: no dynamic C runtime.
 [target.'cfg(windows)'.dev-dependencies]

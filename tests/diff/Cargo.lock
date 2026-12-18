@@ -313,6 +313,7 @@ dependencies = [
  "mesa-clock",
  "mesa-codec",
  "mesa-ir",
+ "mesa-lmdb",
  "mesa-proto",
  "mesa-ref",
  "mesa-runtime",
