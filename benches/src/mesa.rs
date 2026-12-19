@@ -111,6 +111,16 @@ pub fn over_shm(socket: &Path) -> Mesa<todo_client::ShmExchange> {
     )))
 }
 
+/// A client over shared memory that spins `spin` before it sleeps: the
+/// longer budget of O4 for calls on which the server works longer than
+/// the default (ADR 0022).
+#[cfg(feature = "shm")]
+pub fn over_shm_spinning(socket: &Path, spin: Duration) -> Mesa<todo_client::ShmExchange> {
+    Mesa(TodoClient::with_exchange(
+        todo_client::ShmExchange::with_spin(socket, spin),
+    ))
+}
+
 /// A client over shared memory that never spins before it sleeps, for a
 /// server started with `--spin-us 0`: every wait goes through the bell.
 #[cfg(feature = "shm")]

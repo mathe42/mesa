@@ -155,7 +155,7 @@ measure() { # <side: a|b> <root> <run>
     systems="mesa_socket,mesa_socket_nospin,mesa_inproc,sqlite"
   fi
   if [ "$side" = b ]; then
-    systems="mesa_socket,mesa_socket_nospin,mesa_shm,mesa_shm_nospin,mesa_inproc,sqlite"
+    systems="mesa_socket,mesa_socket_nospin,mesa_shm,mesa_shm_nospin,mesa_shm_200,mesa_inproc,sqlite"
   fi
   local R="$OUT/$side/run$i" DATA="$DATA_B"
   if [ "$side" = a ]; then DATA="$DATA_A"; fi

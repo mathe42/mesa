@@ -31,11 +31,12 @@ const CRITERION_SYSTEMS: [(&str, &str); 4] = [
 ];
 /// The systems of the new side and the system of the old side each is
 /// compared with.
-const PAIRS: [(&str, &str); 6] = [
+const PAIRS: [(&str, &str); 7] = [
     ("mesa_socket", "mesa_socket"),
     ("mesa_socket_nospin", "mesa_socket"),
     ("mesa_shm", "mesa_socket"),
     ("mesa_shm_nospin", "mesa_socket_nospin"),
+    ("mesa_shm_200", "mesa_socket"),
     ("mesa_inproc", "mesa_inproc"),
     ("sqlite", "sqlite"),
 ];

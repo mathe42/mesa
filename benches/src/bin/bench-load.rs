@@ -14,7 +14,8 @@
 //! `mesa_socket_nospin` is Mesa over the socket without the spin before
 //! blocking, on client and server (`--spin-us 0`; ADR 0017). `mesa_shm`
 //! is Mesa over shared memory next to the socket, `mesa_shm_nospin` the
-//! same without the spin, every wait through the bell (feature `shm`,
+//! same without the spin, every wait through the bell, `mesa_shm_200`
+//! with a client that spins 200 µs instead of 50 (feature `shm`,
 //! ADR 0022). Each socket system gets its own server process, started
 //! before its measurements and stopped after them.
 //!
@@ -123,6 +124,11 @@ impl Targets<'_> {
             "mesa_shm" => Box::new(mesa::over_shm(socket()?)),
             #[cfg(feature = "shm")]
             "mesa_shm_nospin" => Box::new(mesa::over_shm_blocking(socket()?)),
+            #[cfg(feature = "shm")]
+            "mesa_shm_200" => Box::new(mesa::over_shm_spinning(
+                socket()?,
+                Duration::from_micros(200),
+            )),
             "sqlite" => Box::new(Sqlite::open(self.sqlite)?),
             "postgres" => Box::new(pg::Pg::connect(pg()?)?),
             "postgres_keyed" => Box::new(pg::PgKeyed::connect(pg()?, case.key_table())?),
@@ -300,7 +306,7 @@ fn server_for(args: &Args, data: &Prepared, system: &str) -> Result<Option<Serve
     Ok(match system {
         "mesa_socket" => Some(ServerProcess::start(&args.server(), data)?),
         #[cfg(feature = "shm")]
-        "mesa_shm" => Some(ServerProcess::start(&args.server(), data)?),
+        "mesa_shm" | "mesa_shm_200" => Some(ServerProcess::start(&args.server(), data)?),
         #[cfg(feature = "shm")]
         "mesa_shm_nospin" => Some(ServerProcess::start_with(
             &args.server(),
