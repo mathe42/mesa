@@ -1,0 +1,117 @@
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/get_todo.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 93213
+number of failed transactions: 0 (0.000%)
+latency average = 0.107 ms
+initial connection time = 2.716 ms
+tps = 9323.724168 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/get_todo.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 4
+number of threads: 4
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 297027
+number of failed transactions: 0 (0.000%)
+latency average = 0.135 ms
+initial connection time = 4.243 ms
+tps = 29714.460984 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/get_todo.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 600322
+number of failed transactions: 0 (0.000%)
+latency average = 0.133 ms
+initial connection time = 6.856 ms
+tps = 60051.903029 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_klein.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 75111
+number of failed transactions: 0 (0.000%)
+latency average = 0.133 ms
+initial connection time = 2.291 ms
+tps = 7512.653617 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_klein.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 4
+number of threads: 4
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 226047
+number of failed transactions: 0 (0.000%)
+latency average = 0.177 ms
+initial connection time = 4.152 ms
+tps = 22613.492126 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_klein.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 372871
+number of failed transactions: 0 (0.000%)
+latency average = 0.214 ms
+initial connection time = 6.086 ms
+tps = 37301.255827 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_gross.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 25833
+number of failed transactions: 0 (0.000%)
+latency average = 0.387 ms
+initial connection time = 2.965 ms
+tps = 2583.985273 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_gross.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 4
+number of threads: 4
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 73004
+number of failed transactions: 0 (0.000%)
+latency average = 0.548 ms
+initial connection time = 3.989 ms
+tps = 7302.877136 (without initial connection time)
+pgbench (19.0 (Debian 19.0-2.pgdg13+1))
+transaction type: /work/mesa/benches/pgbench/open_todos_gross.sql
+scaling factor: 1
+query mode: prepared
+number of clients: 8
+number of threads: 8
+maximum number of tries: 1
+duration: 10 s
+number of transactions actually processed: 111191
+number of failed transactions: 0 (0.000%)
+latency average = 0.719 ms
+initial connection time = 6.817 ms
+tps = 11125.527217 (without initial connection time)

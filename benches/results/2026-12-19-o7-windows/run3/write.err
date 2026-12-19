@@ -1,0 +1,36 @@
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket add_todo 1: 28731 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket add_todo 8: 64660 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket add_todo 32: 86399 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket set_done 1: 29147 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket set_done 8: 63856 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket set_done 32: 77096 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket rename_todo 1: 33583 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket rename_todo 8: 61694 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket rename_todo 32: 95025 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket delete_todo 1: 31059 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket delete_todo 8: 56136 geänderte Aufgaben gelesen, alle wie geschrieben
+mesa: bereit auf C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\todo.sock (Daten in C:\Users\SebastianKrüger\projects\mesa-o7\target\bench\full\schreiben-mesa_socket-22704)
+bench: mesa_socket delete_todo 32: 95132 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc add_todo 1: 25434 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc add_todo 8: 60168 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc add_todo 32: 59765 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc set_done 1: 15664 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc set_done 8: 28164 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc set_done 32: 44731 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc rename_todo 1: 20161 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc rename_todo 8: 40419 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc rename_todo 32: 55566 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc delete_todo 1: 22790 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc delete_todo 8: 58100 geänderte Aufgaben gelesen, alle wie geschrieben
+bench: mesa_inproc delete_todo 32: 61432 geänderte Aufgaben gelesen, alle wie geschrieben

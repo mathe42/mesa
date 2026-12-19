@@ -1,0 +1,9 @@
+system	case	clients	calls	seconds	calls_per_s	p50_us	p99_us	cpu_us_per_call	txns_per_commit
+mesa_inproc	add_todo	1	17397	10.000	1740	506.07	1121.82	396.08	1.00
+mesa_inproc	set_done	1	17581	10.004	1757	501.06	1099.72	396.38	1.00
+mesa_inproc	rename_todo	1	20880	10.013	2085	440.26	746.01	321.78	1.00
+mesa_inproc	delete_todo	1	21435	10.000	2143	453.61	768.62	334.59	1.00
+mesa_socket	add_todo	1	20182	10.000	2018	418.90	928.58	401.81	-
+mesa_socket	set_done	1	20481	10.000	2048	418.90	791.91	404.34	-
+mesa_socket	rename_todo	1	21539	10.000	2154	402.55	675.36	397.53	-
+mesa_socket	delete_todo	1	20758	10.003	2075	406.58	682.11	372.60	-
