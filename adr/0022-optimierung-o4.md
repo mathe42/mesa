@@ -1,6 +1,6 @@
 # 0022 – Etappe O4: Transport über gemeinsamen Speicher (`mesa-shm`)
 
-**Status:** Entwurf (Plan mit den Empfehlungen E1–E11 freigegeben am 2026-12-18; im Bau)  
+**Status:** Entwurf (Plan mit den Empfehlungen E1–E11 freigegeben am 2026-12-18; gebaut und gemessen, Befunde B1–B5 warten auf Bestätigung)  
 **Datum:** 2026-12-18  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 6, 10 und 11; ADR 0004, 0011, 0013, 0017, 0019 und 0021; `spec/protocol.md`, Abschnitt 7
 
@@ -72,6 +72,87 @@ A/B unter Windows (`ab.sh`, 3 Läufe; `mesa_shm` neu gegen `mesa_socket` alt):
 Linux-Container: `get_todo` über den gemeinsamen Speicher ≤ 0,35 × Socket, als Vergleichswert.
 
 Robustheit: Absturz-, Feind- und Differentialtests grün, Miri und Loom grün, kein Hänger in 100 Auf- und Abbauten unter Windows.
+
+## Befunde beim Bau
+
+- **B1 – Verlorenes Wecken beim Schließen (gefunden mit Loom):**
+  - Der Merker „beendet“ der Gegenseite wurde vor dem Schlafen nur mit `Acquire` gelesen. So konnten beide Seiten einander verpassen, und der Server schlief nach dem Abmelden des Clients weiter.
+  - Jetzt trennen beide Seiten Store und Load mit `fence(SeqCst)`: beim Schlafen und beim Veröffentlichen. Zäune statt `SeqCst`-Zugriffen, weil Loom nur Zäune genau modelliert.
+  - Gegenprobe: Ohne den Zaun auf dem Weg zum Schlafen meldet Loom einen Deadlock beim Schließen, ohne den Zaun beim Veröffentlichen einen beim Aufruf. Beide bleiben.
+  - Unter Valgrind ist ein Zaun ein Befehl.
+- **B2 – Handshake und das Ende der Verbindung unter Windows:**
+  - Ein Socket-Test von `mesa-shm` schlug unter Windows sporadisch fehl. Er erwartete `Unsupported` und bekam nach 10 s `TimedOut`: Der nachgestellte alte Server hatte geschlossen, beim Client kam das Ende der `AF_UNIX`-Verbindung nicht an (vgl. ADR 0014, B1).
+  - Mit Protokollierung nachgestellt: 1 Fehlschlag in 200 Läufen unter Last.
+  - Dahinter lag ein Fehler im Entwurf: Ein echter alter Server liest einen ganzen Anfragekopf von 40 Bytes, bevor er das Magic prüft. Auf einen Handshake von 8 Bytes hätte er immer gewartet.
+  - Der Handshake hat jetzt 40 Bytes. Kommt innerhalb von 2 s weder Antwort noch Ende, gilt das als Ablehnung (`spec/protocol.md`, Abschnitt 7.1).
+  - Danach 300 Läufe ohne Fehlschlag. In 7 davon griff das Zeitlimit, das Ende kam also in etwa 2 % der Fälle nicht an.
+- **B3 – Befehle des Postfachs über der Abnahme:**
+  - Valgrind im Container, kleiner Datensatz:
+
+    | Reihe | Befehle | Bezug | Abstand | verlangt |
+    | --- | ---: | ---: | ---: | ---: |
+    | `kanal_get_todo` | 4 637 | `im_prozess_get_todo` 4 044 | +593 | +400 |
+    | `kanal_leer` | 1 762 | `leer_im_prozess` 1 276 | +486 | +300 |
+
+  - Aufschlüsselung mit callgrind je Aufruf:
+
+    | Posten | Befehle |
+    | --- | ---: |
+    | `copy_out` (Anfrage beim Server, Antwort beim Client) | etwa 290 |
+    | `copy_in` | etwa 150 |
+    | `send`, `wait`, `incoming`, `poll` | etwa 115 |
+    | zusätzliche Puffer des Messgeschirrs | etwa 85 |
+
+  - Das Messgeschirr arbeitet ohne Lock (`thread_local` wie `InProcess`).
+  - Zwei Varianten von `copy_out` ohne vorheriges Nullen zählten mehr Befehle: ein Block auf dem Stapel 4 685, wortweises Anhängen 4 702. Es bleibt bei `clear` und `resize`.
+  - Der Rest sind die gewollten atomaren Kopien (E6) und die Postfach-Logik. Die Grenze ist nicht angepasst.
+- **B4 – Socket-Pfad in der A/B-Messung leicht schlechter:**
+  - `mesa_socket` `get_todo` mit 1 Client: Durchsatz 0,90 des alten Stands, criterion 1,06.
+  - `mesa_socket_nospin` `open_todos_klein` mit 1 Client: 0,94.
+  - Am Socket-Weg je Aufruf ändert sich in O4 nichts; nur am Anfang einer Verbindung liest der Server erst 4 Bytes. Mit nur zwei Läufen je Seite und einer Drift von criterion bis 1,3 (SQLite, `mesa_inproc`) ist das nicht von Rauschen zu trennen.
+  - Die Ursache ist nicht untersucht. Zu prüfen sind die Codeanordnung im Server und eine Wiederholung mit drei Läufen.
+- **B5 – Abbruch der Messung:** Lauf 3 der neuen Seite wurde wegen Speichermangel des Rechners abgebrochen (13 GB, andere Agenten). Die Auswertung nimmt die Läufe 1 und 2 beider Seiten.
+
+## Ergebnis
+
+A/B unter Windows am 2026-12-19:
+- Alter Stand 892e95e (main nach O2c) gegen O4, mit `ab.sh`. Das Messgeschirr von HEAD läuft auf beiden Seiten, der alte Stand ohne das Feature `shm`.
+- 2 abwechselnde Läufe je Seite (B5); criterion 2 s/4 s, `bench-load` 3 s/6 s.
+- Energieschema „Ausbalanciert“, am Netz, Grundlast meist unter 20 %.
+- Rohdaten und `compare.md` liegen in `benches/results/2026-12-19-o4-windows/`.
+- Nur Vergleichswerte. SQLite bleibt in `bench-load` bei 1,00 (`get_todo`, 1 Client), schwankt in criterion aber bis 1,3.
+
+Neu `mesa_shm` gegen alt `mesa_socket` (bench-load, Median, Werte alt → neu):
+
+| Messgröße | Aufrufe/s | p50 | CPU je Aufruf |
+| --- | --- | --- | --- |
+| `get_todo`, 1 Client | 125 428 → 537 058 (4,28×) | 7,79 → 1,66 µs | 15,97 → 3,71 µs |
+| `get_todo`, 8 Clients | 501 164 → 3 137 622 (6,26×) | 10,00 → 1,61 µs | 22,50 → 3,75 µs |
+| `open_todos_klein`, 1 Client | 23 776 → 34 176 (1,44×) | 44,4 → 30,3 µs | 83,8 → 58,4 µs |
+| `open_todos_gross`, 1 Client | 3 940 → 4 412 (1,12×) | 241 → 224 µs | 365 → 341 µs |
+| `open_todos_gross`, 1 Client, Client wartet 200 µs aktiv (`mesa_shm_200`) | 3 940 → 5 008 (1,27×) | 241 → 198 µs | 365 → 335 µs |
+
+Criterion, 1 Client:
+- `get_todo` 8,65 → 1,75 µs (0,20); im Prozess sind es 1,44 µs.
+- `open_todos_klein` 43,3 → 31,3 µs.
+- `open_todos_gross` 248 → 236 µs.
+
+Ohne aktives Warten (`mesa_shm_nospin`) ist der gemeinsame Speicher so schnell wie der Socket ohne aktives Warten, braucht aber bei `get_todo` mit 1 Client mehr CPU (58 gegen 47 µs je Aufruf). Das Wecken über den Socket kostet so viel wie ein Aufruf über den Socket.
+
+Abnahme (vorab festgelegt):
+
+| Kriterium | Ergebnis |
+| --- | --- |
+| `get_todo`, 1 Client: p50 ≤ 0,35, Durchsatz ≥ 2,5, CPU ≤ 0,5 | **erfüllt:** 0,21, 4,28 und 0,23 |
+| `open_todos_klein` p50 ≤ 0,85 | **erfüllt:** 0,68 |
+| `open_todos_gross` p50 ≤ 0,95 | **erfüllt:** 0,93; mit 200 µs Budget des Clients 0,82 |
+| 4 und 8 Clients: Durchsatz ≥ 1, p99 ≤ 2 | **erfüllt** in allen Fällen; der Durchsatz liegt bei 1,22 bis 6,26 |
+| Socket neu ≥ 0,95 alt | **verfehlt** in zwei Fällen (B4) |
+| Befehle `kanal_*` | **verfehlt** (B3) |
+| Robustheit: Miri, Loom, ASan, Feind-, Differential- und Absturztests | **erfüllt** |
+| Robustheit: Auf- und Abbau unter Windows | **erfüllt** nach B2: 300 Läufe ohne Fehlschlag |
+
+Der Vergleichswert im Linux-Container ist nicht gemessen (Speicherlage). Ein Client-Budget von 200 µs hilft bei `open_todos_gross` (0,82 statt 0,93) und kostet kaum CPU; ob es Standard wird, entscheidet O5.
 
 ## Folgen
 
