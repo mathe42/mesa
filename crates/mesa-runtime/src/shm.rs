@@ -31,7 +31,7 @@ const BUFFER: usize = 64 << 10;
 /// and the connection ends.
 pub(crate) fn serve<S: Service>(
     stream: &mut UnixStream,
-    hello: &[u8; 8],
+    hello: &[u8; mesa_shm::HELLO_LEN],
     dispatcher: &Dispatcher<S>,
     spin: Duration,
 ) -> io::Result<()> {

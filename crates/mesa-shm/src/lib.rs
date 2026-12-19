@@ -33,7 +33,7 @@ pub use mailbox::{Bell, ClientEnd, Incoming, SLEEP_LIMIT, Sent, ServerEnd, Wake}
 pub use os::{Segment, Share};
 pub use region::{HeapRegion, Region};
 pub use socket::{
-    HELLO, IO_LIMIT, MAGIC, SocketBell, accept, connect, read_frame_rest, read_frame_start,
-    write_frame,
+    HANDSHAKE_LIMIT, HELLO, HELLO_LEN, IO_LIMIT, MAGIC, SocketBell, accept, connect,
+    read_frame_rest, read_frame_start, write_frame,
 };
 pub use sync::AtomicU64;

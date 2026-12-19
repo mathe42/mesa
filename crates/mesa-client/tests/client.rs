@@ -257,9 +257,10 @@ fn shared_memory_without_a_server_that_offers_it_is_an_error() {
     let path = dir.path().join("c.sock");
     let listener = UnixListener::bind(&path).unwrap();
     let seen = std::thread::spawn(move || {
-        // An old server: reads the first bytes, sees no MESA, closes.
+        // An old server: reads a whole request header, sees no MESA,
+        // closes.
         let (mut conn, _) = listener.accept().unwrap();
-        let mut first = [0u8; 8];
+        let mut first = [0u8; 40];
         conn.read_exact(&mut first).unwrap();
         first
     });
@@ -268,5 +269,7 @@ fn shared_memory_without_a_server_that_offers_it_is_an_error() {
         Err(Error::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{e}"),
         other => panic!("{other:?}"),
     }
-    assert_eq!(&seen.join().unwrap(), b"MSHM\x00\x01\x00\x00");
+    let seen = seen.join().unwrap();
+    assert_eq!(&seen[..8], b"MSHM\x00\x01\x00\x00");
+    assert!(seen[8..].iter().all(|&b| b == 0));
 }

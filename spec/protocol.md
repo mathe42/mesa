@@ -189,15 +189,16 @@ Ein Client auf demselben Rechner kann die Rahmen einer Verbindung über gemeinsa
 
 ### 7.1 Aufbau
 
-Statt des ersten Anfragerahmens schickt der Client 8 Bytes:
+Statt des ersten Anfragerahmens schickt der Client 40 Bytes, so viele wie ein Anfragekopf:
 
 | Bytes | Feld | Inhalt |
 | --- | --- | --- |
 | 0–3 | Magic | `MSHM` |
 | 4–5 | Version | 1 (Big-Endian) |
 | 6–7 | Flags | 0 |
+| 8–39 | reserviert | 0 |
 
-Ein Server ohne gemeinsamen Speicher sieht ein fremdes Magic und schließt ohne Antwort (Abschnitt 2.1, Fall 1). Ein Server mit gemeinsamem Speicher legt ein Segment an und antwortet mit 24 Bytes, danach dem Namen des Segments:
+Ein Server ohne gemeinsamen Speicher liest einen ganzen Kopf, sieht ein fremdes Magic und schließt ohne Antwort (Abschnitt 2.1, Fall 1). Kommt innerhalb von 2 s weder eine Antwort noch das Ende der Verbindung, wertet der Client das ebenso; unter Windows kommt das Ende einer `AF_UNIX`-Verbindung nicht immer an (ADR 0014, B1; ADR 0022, B2). Ein Server mit gemeinsamem Speicher legt ein Segment an und antwortet mit 24 Bytes, danach dem Namen des Segments:
 
 | Bytes | Feld | Inhalt |
 | --- | --- | --- |

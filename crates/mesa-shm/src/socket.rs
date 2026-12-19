@@ -22,8 +22,23 @@ use crate::os::{self, Segment};
 /// request frame would begin with `MESA`.
 pub const MAGIC: [u8; 4] = *b"MSHM";
 
-/// The whole request of the handshake: magic, version 1, flags 0.
-pub const HELLO: [u8; 8] = [b'M', b'S', b'H', b'M', 0, 1, 0, 0];
+/// The length of the handshake request: as long as a request header, so a
+/// server without shared memory, which reads a whole header before it
+/// looks at the magic, sees it and closes (`spec/protocol.md`, section
+/// 7.1).
+pub const HELLO_LEN: usize = 40;
+
+/// The whole request of the handshake: magic, version 1, flags 0, then
+/// zeros up to the length of a request header.
+pub const HELLO: [u8; HELLO_LEN] = {
+    let mut h = [0u8; HELLO_LEN];
+    h[0] = b'M';
+    h[1] = b'S';
+    h[2] = b'H';
+    h[3] = b'M';
+    h[5] = 1;
+    h
+};
 
 /// The fixed part of the reply.
 const REPLY: usize = 24;
@@ -31,8 +46,14 @@ const REPLY: usize = 24;
 /// The longest name of a segment a client accepts.
 const MAX_NAME: usize = 256;
 
-/// How long the handshake and a frame over the socket may take.
+/// How long a frame over the socket may take.
 pub const IO_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the client waits for the reply to its handshake. A server with
+/// shared memory answers at once; one without closes, but on Windows the
+/// end of an `AF_UNIX` connection does not always arrive (ADR 0014, B1;
+/// ADR 0022, B2): silence counts as a refusal.
+pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(2);
 
 fn reply(status: u8, layout: Option<Layout>, name: &str) -> Vec<u8> {
     let mut r = Vec::with_capacity(REPLY + name.len());
@@ -70,14 +91,14 @@ fn blocking<T>(
     r
 }
 
-/// The server's side of the handshake, after it read `hello`, the first 8
-/// bytes of the connection: sets up a segment of `layout` and replies.
+/// The server's side of the handshake, after it read `hello`, the first
+/// [`HELLO_LEN`] bytes of the connection: sets up a segment of `layout` and replies.
 /// If that is not possible, it replies with status 1 and returns the
 /// error; the caller then closes the connection. Afterwards the stream is
 /// non-blocking.
 pub fn accept(
     stream: &UnixStream,
-    hello: &[u8; 8],
+    hello: &[u8; HELLO_LEN],
     layout: Layout,
 ) -> io::Result<ServerEnd<Segment>> {
     blocking(stream, IO_LIMIT, || {
@@ -103,15 +124,27 @@ pub fn accept(
 /// closes the connection: then the error is `Unsupported`. Afterwards the
 /// stream is non-blocking.
 pub fn connect(stream: &UnixStream) -> io::Result<ClientEnd<Segment>> {
-    blocking(stream, IO_LIMIT, || {
+    blocking(stream, HANDSHAKE_LIMIT, || {
         (&*stream).write_all(&HELLO)?;
         let mut head = [0u8; REPLY];
         let received = match os::recv_reply_head(stream, &mut head) {
             Ok(r) => r,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "der Server bietet keinen gemeinsamen Speicher an",
+                    format!(
+                        "der Server bietet keinen gemeinsamen Speicher an \
+                         (keine Antwort auf MSHM: {e})"
+                    ),
                 ));
             }
             Err(e) => return Err(e),

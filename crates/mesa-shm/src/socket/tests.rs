@@ -21,7 +21,7 @@ fn listen(dir: &Path) -> (UnixListener, std::path::PathBuf) {
 fn echo_server(listener: UnixListener, spin: Duration, big: usize) -> thread::JoinHandle<u32> {
     thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut hello = [0u8; 8];
+        let mut hello = [0u8; HELLO_LEN];
         (&stream).read_exact(&mut hello).unwrap();
         let mut end = accept(&stream, &hello, Layout::DEFAULT).unwrap();
         let mut bell = SocketBell::new(&stream);
@@ -138,9 +138,10 @@ fn a_server_without_shared_memory_is_named() {
     let dir = tempfile::tempdir().unwrap();
     let (listener, path) = listen(dir.path());
     let t = thread::spawn(move || {
-        // An old server: the magic is not MESA, so it closes.
+        // An old server: it reads a whole request header, the magic is not
+        // MESA, so it closes.
         let (stream, _) = listener.accept().unwrap();
-        let mut hello = [0u8; 8];
+        let mut hello = [0u8; HELLO_LEN];
         let _ = (&stream).read_exact(&mut hello);
         drop(stream);
     });
@@ -156,14 +157,16 @@ fn a_hello_of_another_version_is_refused() {
     let (listener, path) = listen(dir.path());
     let t = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        let mut hello = [0u8; 8];
+        let mut hello = [0u8; HELLO_LEN];
         (&stream).read_exact(&mut hello).unwrap();
         accept(&stream, &hello, Layout::DEFAULT)
             .err()
             .expect("refused")
     });
     let stream = UnixStream::connect(&path).unwrap();
-    (&stream).write_all(b"MSHM\x00\x02\x00\x00").unwrap();
+    let mut hello = HELLO;
+    hello[5] = 2;
+    (&stream).write_all(&hello).unwrap();
     let mut head = [0u8; REPLY];
     (&stream).read_exact(&mut head).unwrap();
     assert_eq!(&head[..4], b"MSHM");

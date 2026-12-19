@@ -141,8 +141,11 @@ pub fn serve_connection<S: Service, C: Connection>(
         if !input.fill(&mut conn, mesa_shm::HELLO.len(), &waiting, &mut slot)? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let hello: [u8; 8] = input.get(8).try_into().expect("8 bytes");
-        input.consume(8);
+        let hello: [u8; mesa_shm::HELLO_LEN] = input
+            .get(mesa_shm::HELLO_LEN)
+            .try_into()
+            .expect("a whole hello");
+        input.consume(mesa_shm::HELLO_LEN);
         // The client waits for the reply; anything before it breaks the
         // protocol, and a transport without a Unix socket has no shared
         // memory: both end the connection.
