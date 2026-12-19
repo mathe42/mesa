@@ -359,3 +359,69 @@ impl Drop for ServerProcess {
         let _ = self.child.wait();
     }
 }
+
+/// Mesa under write load: the generated client with request IDs of its
+/// own (client number and counter; never one of the prepared data set,
+/// `0xB0…`, or of `bench-stages`, `0xC3…`).
+pub struct MesaWriter<E: Exchange> {
+    client: TodoClient<E>,
+    number: u16,
+    calls: u64,
+}
+
+impl<E: Exchange> MesaWriter<E> {
+    pub fn new(client: TodoClient<E>, number: u16) -> Self {
+        MesaWriter {
+            client,
+            number,
+            calls: 0,
+        }
+    }
+
+    fn request_id(&mut self) -> todo_client::RequestId {
+        self.calls += 1;
+        let mut b = [0u8; 16];
+        b[0] = 0xC7;
+        b[1..3].copy_from_slice(&self.number.to_be_bytes());
+        b[8..].copy_from_slice(&self.calls.to_be_bytes());
+        todo_client::RequestId(b)
+    }
+}
+
+impl<E: Exchange> crate::write::WriteBackend for MesaWriter<E> {
+    fn add_todo(&mut self, list: u64, title: &str) -> Result<u64, String> {
+        let rid = self.request_id();
+        self.client
+            .add_todo(rid, ListsId(list), title, Priority::Normal, None)
+            .map(|t| t.0)
+            .map_err(|e| e.to_string())
+    }
+
+    fn set_done(&mut self, todo: u64, done: bool) -> Result<(), String> {
+        let rid = self.request_id();
+        self.client
+            .set_done(rid, TodosId(todo), done)
+            .map_err(|e| e.to_string())
+    }
+
+    fn rename_todo(&mut self, todo: u64, title: &str) -> Result<(), String> {
+        let rid = self.request_id();
+        self.client
+            .rename_todo(rid, TodosId(todo), title)
+            .map_err(|e| e.to_string())
+    }
+
+    fn delete_todo(&mut self, todo: u64) -> Result<(), String> {
+        let rid = self.request_id();
+        self.client
+            .delete_todo(rid, TodosId(todo))
+            .map_err(|e| e.to_string())
+    }
+
+    fn read_todo(&mut self, todo: u64) -> Result<Option<(bool, String)>, String> {
+        self.client
+            .get_todo(TodosId(todo))
+            .map(|r| r.map(|r| (r.done, r.title)))
+            .map_err(|e| e.to_string())
+    }
+}

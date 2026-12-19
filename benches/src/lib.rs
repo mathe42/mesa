@@ -19,6 +19,7 @@ pub mod data;
 pub mod mesa;
 pub mod pg;
 pub mod sqlite;
+pub mod write;
 
 use std::path::{Path, PathBuf};
 

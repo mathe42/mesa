@@ -64,7 +64,11 @@ pub fn open_todos_keyed_sql(keys: &str) -> String {
 }
 
 fn err(e: postgres::Error) -> String {
-    format!("PostgreSQL: {e}")
+    // The server's own message; `Display` says only "db error".
+    match e.as_db_error() {
+        Some(db) => format!("PostgreSQL: {}: {}", db.code().code(), db.message()),
+        None => format!("PostgreSQL: {e}"),
+    }
 }
 
 pub fn connect(conninfo: &str) -> Result<Client, String> {
@@ -249,5 +253,129 @@ impl Backend for PgKeyed {
     fn server_pid(&mut self) -> Option<u32> {
         let r = self.client.query_one("SELECT pg_backend_pid()", &[]).ok()?;
         u32::try_from(r.get::<_, i32>(0)).ok()
+    }
+}
+
+/// Prepares a write measurement (`bench-load --write`): `todos_w`, a fresh
+/// copy of `todos` with the same key and index, and the sequence
+/// `todos_w_id` for the keys of `add_todo`; then `VACUUM ANALYZE` and a
+/// checkpoint, so the measurement starts without pending writes.
+pub fn prepare_write(conninfo: &str) -> Result<(), String> {
+    let mut client = connect(conninfo)?;
+    client
+        .batch_execute(
+            "DROP TABLE IF EXISTS todos_w; DROP SEQUENCE IF EXISTS todos_w_id; \
+             CREATE TABLE todos_w (LIKE todos INCLUDING ALL); \
+             INSERT INTO todos_w SELECT * FROM todos; \
+             CREATE SEQUENCE todos_w_id",
+        )
+        .map_err(err)?;
+    // Each outside a transaction block.
+    client
+        .batch_execute("VACUUM ANALYZE todos_w")
+        .map_err(err)?;
+    client.batch_execute("CHECKPOINT").map_err(err)?;
+    Ok(())
+}
+
+/// `SHOW` of a setting, for the record of a measurement.
+pub fn setting(client: &mut Client, name: &str) -> Result<String, String> {
+    let row = client
+        .query_one(&format!("SHOW {name}"), &[])
+        .map_err(err)?;
+    Ok(row.get(0))
+}
+
+/// PostgreSQL under write load: one connection with the statements of the
+/// four cases prepared, `synchronous_commit = on`; every statement is a
+/// transaction of its own and must touch exactly one row.
+pub struct PgWriter {
+    client: Client,
+    add: Statement,
+    set_done: Statement,
+    rename: Statement,
+    delete: Statement,
+    read: Statement,
+}
+
+impl PgWriter {
+    pub fn connect(conninfo: &str) -> Result<PgWriter, String> {
+        let mut client = connect(conninfo)?;
+        client
+            .batch_execute("SET synchronous_commit = on")
+            .map_err(err)?;
+        let mut p = |sql: &str| client.prepare(sql).map_err(err);
+        let add = p(
+            "INSERT INTO todos_w (id, list_id, title, done, priority, due, created) \
+             VALUES (nextval('todos_w_id'), $1, $2, false, 1, NULL, $3) RETURNING id",
+        )?;
+        let set_done = p("UPDATE todos_w SET done = $2 WHERE id = $1")?;
+        let rename = p("UPDATE todos_w SET title = $2 WHERE id = $1")?;
+        let delete = p("DELETE FROM todos_w WHERE id = $1")?;
+        let read = p("SELECT done, title FROM todos_w WHERE id = $1")?;
+        Ok(PgWriter {
+            client,
+            add,
+            set_done,
+            rename,
+            delete,
+            read,
+        })
+    }
+}
+
+fn one_row(n: u64) -> Result<(), String> {
+    if n == 1 {
+        Ok(())
+    } else {
+        Err(format!("PostgreSQL: {n} Zeilen statt einer geändert"))
+    }
+}
+
+fn micros_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as i64)
+}
+
+impl crate::write::WriteBackend for PgWriter {
+    fn add_todo(&mut self, list: u64, title: &str) -> Result<u64, String> {
+        let row = self
+            .client
+            .query_one(&self.add, &[&(list as i64), &title, &micros_now()])
+            .map_err(err)?;
+        Ok(row.get::<_, i64>(0) as u64)
+    }
+
+    fn set_done(&mut self, todo: u64, done: bool) -> Result<(), String> {
+        one_row(
+            self.client
+                .execute(&self.set_done, &[&(todo as i64), &done])
+                .map_err(err)?,
+        )
+    }
+
+    fn rename_todo(&mut self, todo: u64, title: &str) -> Result<(), String> {
+        one_row(
+            self.client
+                .execute(&self.rename, &[&(todo as i64), &title])
+                .map_err(err)?,
+        )
+    }
+
+    fn delete_todo(&mut self, todo: u64) -> Result<(), String> {
+        one_row(
+            self.client
+                .execute(&self.delete, &[&(todo as i64)])
+                .map_err(err)?,
+        )
+    }
+
+    fn read_todo(&mut self, todo: u64) -> Result<Option<(bool, String)>, String> {
+        let r = self
+            .client
+            .query_opt(&self.read, &[&(todo as i64)])
+            .map_err(err)?;
+        Ok(r.map(|r| (r.get(0), r.get(1))))
     }
 }
