@@ -29,9 +29,24 @@ verbindung_get_todo verbindung_open_todos_klein verbindung_open_todos_gross \
 kanal_leer kanal_get_todo \
 schreiben_add_todo schreiben_set_done schreiben_rename_todo schreiben_delete_todo"
 TOLERANCE="1.03"
+# glibc's malloc for the counted runs only. Its default makes the counts
+# depend on the layout of the heap, and that depends on things outside the
+# measured code: the length of the paths (checkout directory, `--dir`) and
+# every allocation before the measurement. `direkt_open_todos_gross`
+# (500 rows, a string each) then jumps by about 12 %: where the result
+# vector cannot grow in place, every call copies it and consolidates the
+# fastbins (malloc_consolidate). O4 moved the layout in CI into that case
+# (553 479 instead of 492 867); in a container with other paths the same
+# binary counted 492 983. With a large top pad the heap starts big enough
+# that the vector always grows in place: the counts of old and new state,
+# in four different layouts, all lie within 0.05 % of 492 900.
+# Not the CPU: under Valgrind glibc sees the CPUID of Valgrind's own
+# model CPU, the same on every host, and so picks the same memcpy and the
+# same cache thresholds everywhere.
+TUNABLES="glibc.malloc.top_pad=67108864"
 
 count() { # <series> <calls> -> instructions of the whole run
-  valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
+  GLIBC_TUNABLES="$TUNABLES" valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null \
     "$BIN" --size tiny --dir "$DIR" --series "$1" --calls "$2" 2>&1 > /dev/null \
     | sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' | tr -d ,
 }
@@ -60,12 +75,13 @@ done
 # series: GitHub shows at most ten annotations of a kind per step
 # (ADR 0021). And as a table in the summary of the run.
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  # The machine the counts come from: a jump of the counts can then be told
-  # apart from a change of the runner's CPU (glibc picks memcmp/memcpy
-  # variants by CPU, ADR 0022).
+  # The machine and the C library the counts come from, and the tunables
+  # of glibc they were counted with: a jump of the counts can then be told
+  # apart from a change of the runner.
   cpu="$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2> /dev/null | head -1)"
   vg="$(valgrind --version 2> /dev/null)"
-  echo "::notice title=instructions-umgebung::CPU ${cpu:-unbekannt}; ${vg:-valgrind ?}"
+  libc="$(ldd --version 2> /dev/null | head -1)"
+  echo "::notice title=instructions-umgebung::CPU ${cpu:-unbekannt}; ${vg:-valgrind ?}; ${libc:-glibc ?}; GLIBC_TUNABLES=${TUNABLES}"
   echo "::notice title=instructions::${report}"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
