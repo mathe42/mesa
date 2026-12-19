@@ -1,6 +1,6 @@
 # 0023 – Optimierungsphase, Etappe O7: Gruppencommit auf LMDB
 
-**Status:** Entwurf (gebaut, ohne Messung; die Messung folgt nach Freigabe, siehe „Messen später“)  
+**Status:** angenommen (Entscheidung des Nutzers am 2026-12-19, siehe „Entscheidung“; gebaut, die Messung folgt nach Freigabe, siehe „Messen später“)  
 **Datum:** 2026-12-18  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 6, 9, 10 und 11; Bauplan v0.13, Schreibhypothese (nur gelesen); ADR 0004, 0013, 0019 und 0020; `spec/storage.md`, Abschnitte 1 und 6; `spec/protocol.md`, Abschnitt 5
 
@@ -26,7 +26,13 @@ Der Schreibthread führt jede Transaktion in einer eigenen LMDB-Schreibtransakti
 - **a)** Der Schreibthread nimmt, was beim Start der Gruppe schon in der Warteschlange liegt, ohne zu warten.
 - **b)** Er wartet eine kurze Zeit, um die Gruppe zu füllen. Das verlangsamt den einzelnen Schreiber; ausgeschlossen.
 
-## Entscheidung (Empfehlung)
+## Entscheidung
+
+Angenommen am 2026-12-19 mit E1–E6 wie unten:
+- **Eine Verschachtelungsebene** (Option 2) und die Grenze von **64 Transaktionen / 4 MiB** (E4).
+- **Eine gescheiterte Gruppe bleibt gescheitert (E7).** Alle Transaktionen der Gruppe bekommen den Fehler. Die noch nicht gelaufenen werden nicht einzeln wiederholt. Das ist bewusst so entschieden, weil es die einfachere Variante ist. Die Folge: Bei `MapFull` (oder einem anderen Fehler an der Gruppe selbst) scheitern auch unbeteiligte Transaktionen derselben Gruppe, die einzeln gepasst hätten. Sie haben keine Wirkung und keinen Eintrag in `_requests`; der Client kann sie mit derselben Vorgangs-ID wiederholen.
+- **PostgreSQL-Schreibpfad in `bench-load --write` (E8)**, siehe „Messen später“.
+
 
 - **E1:** Option 2 mit a).
 - **E2:** Ablauf im Schreibthread: blockierend die erste Transaktion empfangen, dann ohne Warten nehmen, was in der Warteschlange liegt, bis zur Grenze (E4). Eine LMDB-Schreibtransaktion für die Gruppe; darin jede Transaktion in Reihenfolge der Warteschlange genau wie bisher `Store::execute`:
@@ -73,10 +79,12 @@ Der Schreibthread führt jede Transaktion in einer eigenen LMDB-Schreibtransakti
 Nicht in diesem Schritt; erst nach Freigabe, damit sich die Messungen nicht mit O4 überschneiden.
 - `bench-load --write` mit 1, 8 und 32 Schreibern, Fälle `add_todo`, `set_done`, `rename_todo`, `delete_todo`, für `mesa_socket` und `mesa_inproc`, jeweils auf einer frischen Kopie der Daten.
 - A/B in derselben Binary: `--group-max 1` gegen den Standard; dazu der Stand vor O7.
+- **PostgreSQL (E8):** dieselben vier Fälle und Clientzahlen, `synchronous_commit = on`, vorbereitete Anweisungen, je Client eigene Aufgaben wie bei Mesa. Jede Messung schreibt in `todos_w`, eine frische Kopie von `todos` mit demselben Schlüssel und Index, danach `VACUUM ANALYZE` und ein Checkpoint. Jede Anweisung ist eine eigene Transaktion und muss genau eine Zeile ändern. Unterschiede, die bleiben: PostgreSQL hat keinen Wiederholungsschutz, keine Tabelle `lists` und vergibt die Schlüssel aus einer Sequenz; Mesa schreibt dazu den Eintrag in `_requests` und prüft die Liste. Gemessen wird im Linux-Container, weil der Rust-Client unter Windows keine Unix-Sockets kann.
+- **Prüfung jeder Messung:** Nach dem Lauf liest `bench-load` jede geänderte oder neue Aufgabe zurück, auf jedem System; eine Abweichung lässt den Lauf scheitern.
 - Erwartung, nicht Abnahme: bei 1 Schreiber kein Unterschied, bei 8 und 32 Schreibern mehrfacher Durchsatz.
 
 ## Folgen
 
 - `ServerConfig` bekommt `group`; der generierte `main` setzt den Standard (Generat-Schnappschuss neu).
 - `spec/storage.md`, Abschnitt 6, nennt die Gruppe als äußere Transaktion.
-- Offen: ob eine gescheiterte Gruppe ihre noch nicht gelaufenen Transaktionen einzeln wiederholen soll statt sie scheitern zu lassen; heute nicht nötig.
+- Eine gescheiterte Gruppe wird nicht einzeln wiederholt (E7); ein späterer Wunsch danach wäre eine Änderung nur im Schreibthread.
