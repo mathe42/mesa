@@ -398,6 +398,10 @@ fn wait_change(
 
 /// Copies `len` bytes from byte offset `at` (a multiple of 8) of `w` into
 /// `dst`, word by word. Panics if the range is beyond `w`.
+///
+/// `dst` is zeroed to whole words first and then overwritten: in O4 this
+/// counted fewer instructions than appending word by word or going through
+/// a block on the stack, and it is fast for large frames (ADR 0022, B3).
 fn copy_out(w: &[AtomicU64], at: usize, len: usize, dst: &mut Vec<u8>) {
     debug_assert_eq!(at % 8, 0);
     let n = len.div_ceil(8);

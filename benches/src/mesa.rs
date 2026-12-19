@@ -128,17 +128,43 @@ pub fn over_shm_blocking(socket: &Path) -> Mesa<todo_client::ShmExchange> {
 #[cfg(feature = "shm")]
 pub struct InMailbox {
     dispatcher: Dispatcher<todo_server::Server>,
-    ends: std::sync::Mutex<MailboxEnds>,
 }
 
+/// The ends of the mailbox and the buffers of this thread, used again for
+/// every call, like the frames of [`InProcess`] (no lock per call).
 #[cfg(feature = "shm")]
 struct MailboxEnds {
-    server: mesa_shm::ServerEnd<std::sync::Arc<mesa_shm::HeapRegion>>,
-    client: mesa_shm::ClientEnd<std::sync::Arc<mesa_shm::HeapRegion>>,
+    server: mesa_shm::ServerEnd<std::rc::Rc<mesa_shm::HeapRegion>>,
+    client: mesa_shm::ClientEnd<std::rc::Rc<mesa_shm::HeapRegion>>,
     request: Vec<u8>,
     copied: Vec<u8>,
     out: Vec<u8>,
     response: Vec<u8>,
+}
+
+#[cfg(feature = "shm")]
+impl MailboxEnds {
+    fn new() -> MailboxEnds {
+        let layout = mesa_shm::Layout::DEFAULT;
+        let region = std::rc::Rc::new(mesa_shm::HeapRegion::new(layout.size()));
+        let server = mesa_shm::ServerEnd::new(std::rc::Rc::clone(&region), layout);
+        let client = mesa_shm::ClientEnd::open(region).expect("a fresh mailbox");
+        MailboxEnds {
+            server,
+            client,
+            request: Vec::new(),
+            copied: Vec::new(),
+            out: Vec::new(),
+            response: Vec::new(),
+        }
+    }
+}
+
+#[cfg(feature = "shm")]
+thread_local! {
+    /// The mailbox of this thread: both ends and the buffers.
+    static MAILBOX: std::cell::RefCell<Option<MailboxEnds>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The bell of [`InMailbox`]: never needed, both ends find their frame.
@@ -159,20 +185,8 @@ impl mesa_shm::Bell for NoBell {
 #[cfg(feature = "shm")]
 impl InMailbox {
     pub fn new(dispatcher: &Dispatcher<todo_server::Server>) -> InMailbox {
-        let layout = mesa_shm::Layout::DEFAULT;
-        let region = std::sync::Arc::new(mesa_shm::HeapRegion::new(layout.size()));
-        let server = mesa_shm::ServerEnd::new(std::sync::Arc::clone(&region), layout);
-        let client = mesa_shm::ClientEnd::open(region).expect("a fresh mailbox");
         InMailbox {
             dispatcher: dispatcher.clone(),
-            ends: std::sync::Mutex::new(MailboxEnds {
-                server,
-                client,
-                request: Vec::new(),
-                copied: Vec::new(),
-                out: Vec::new(),
-                response: Vec::new(),
-            }),
         }
     }
 }
@@ -185,23 +199,25 @@ impl Exchange for InMailbox {
         response: impl FnOnce(&[u8]) -> R,
     ) -> io::Result<R> {
         use mesa_shm::Incoming;
-        let mut guard = self.ends.lock().unwrap_or_else(|p| p.into_inner());
-        let e = &mut *guard;
-        e.request.clear();
-        request(&mut e.request)?;
-        let unexpected = || io::Error::other("das Postfach hat den Rahmen nicht im Platz");
-        e.client.send(&e.request);
-        let Some(Incoming::Slot(len)) = e.server.poll()? else {
-            return Err(unexpected());
-        };
-        e.server.read_request(len, &mut e.copied);
-        self.dispatcher.exchange_into(&e.copied, &mut e.out);
-        e.server.respond(&e.out);
-        let Some(Incoming::Slot(len)) = e.client.wait(Duration::ZERO, &mut NoBell)? else {
-            return Err(unexpected());
-        };
-        e.client.read_response(len, &mut e.response);
-        Ok(response(&e.response))
+        MAILBOX.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let e = guard.get_or_insert_with(MailboxEnds::new);
+            e.request.clear();
+            request(&mut e.request)?;
+            let unexpected = || io::Error::other("das Postfach hat den Rahmen nicht im Platz");
+            e.client.send(&e.request);
+            let Some(Incoming::Slot(len)) = e.server.poll()? else {
+                return Err(unexpected());
+            };
+            e.server.read_request(len, &mut e.copied);
+            self.dispatcher.exchange_into(&e.copied, &mut e.out);
+            e.server.respond(&e.out);
+            let Some(Incoming::Slot(len)) = e.client.wait(Duration::ZERO, &mut NoBell)? else {
+                return Err(unexpected());
+            };
+            e.client.read_response(len, &mut e.response);
+            Ok(response(&e.response))
+        })
     }
 }
 

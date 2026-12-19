@@ -1,5 +1,6 @@
 //! The memory a mailbox works on: a slice of atomic words.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::sync::AtomicU64;
@@ -18,6 +19,12 @@ impl<R: Region + ?Sized> Region for &R {
 }
 
 impl<R: Region + ?Sized> Region for Arc<R> {
+    fn words(&self) -> &[AtomicU64] {
+        (**self).words()
+    }
+}
+
+impl<R: Region + ?Sized> Region for Rc<R> {
     fn words(&self) -> &[AtomicU64] {
         (**self).words()
     }
