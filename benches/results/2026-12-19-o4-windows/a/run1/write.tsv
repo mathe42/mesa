@@ -1,0 +1,5 @@
+series	calls	ns_per_call
+schreiben_add_todo	2000	628775.9
+schreiben_set_done	2000	615891.1
+schreiben_rename_todo	2000	921087.9
+schreiben_delete_todo	2000	611035.6
