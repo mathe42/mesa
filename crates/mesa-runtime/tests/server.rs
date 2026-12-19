@@ -924,6 +924,8 @@ fn a_hostile_client_over_shared_memory_hurts_nobody_else() {
             .unwrap();
         assert_eq!(r.status, Status::Ok);
     }
+}
+
 /// A clock that holds the writer thread at its first reading until the
 /// test opens the gate: meanwhile further calls wait in the channel.
 #[derive(Clone)]
