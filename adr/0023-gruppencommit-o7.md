@@ -1,6 +1,6 @@
 # 0023 – Optimierungsphase, Etappe O7: Gruppencommit auf LMDB
 
-**Status:** angenommen (Entscheidung des Nutzers am 2026-12-19, siehe „Entscheidung“; gebaut, die Messung folgt nach Freigabe, siehe „Messen später“)  
+**Status:** angenommen (Entscheidung des Nutzers am 2026-12-19, siehe „Entscheidung“; gebaut und gemessen, Befunde B6–B8 warten auf Bestätigung)  
 **Datum:** 2026-12-18  
 **Bezug:** MVP-Konzept 0.3, Abschnitte 6, 9, 10 und 11; Bauplan v0.13, Schreibhypothese (nur gelesen); ADR 0004, 0013, 0019 und 0020; `spec/storage.md`, Abschnitte 1 und 6; `spec/protocol.md`, Abschnitt 5
 
@@ -84,6 +84,38 @@ Nicht in diesem Schritt; erst nach Freigabe, damit sich die Messungen nicht mit 
 - **Ablauf:** `benches/run.sh` (und damit `benches/docker/linux.sh`) ruft je Lauf `bench-load --write` auf dem vollen Datensatz auf: `postgres`, `mesa_socket` und `mesa_inproc` mit 1, 8 und 32 Clients, danach Mesa noch einmal mit `--group-max 1` als Vergleich vor O7 (Systeme `mesa_socket_g1`, `mesa_inproc_g1`). Abschalten mit `WRITE=0`, weitere Argumente mit `WRITE_ARGS`.
 - **Auswertung:** `bench-summary --write` gibt die Schreibtabelle aus (Transaktionen/s, Spannweite, p50, p99, CPU, Transaktionen je Commit), dazu Mesa geteilt durch PostgreSQL gegen die Schwelle 0,80 und den Gewinn des Gruppencommits gegen `_g1`.
 - Erwartung, nicht Abnahme: bei 1 Schreiber kein Unterschied, bei 8 und 32 Schreibern mehrfacher Durchsatz.
+
+## Ergebnis der Messung (2026-12-19)
+
+Gemessen auf `o7` bei aa9a408 (auf `main` nach O4), voller Datensatz, je Fall 5 s Aufwärmen und 10 s gezählt. Rohdaten und Zusammenfassungen liegen unter `benches/results/2026-12-19-o7-linux/` und `benches/results/2026-12-19-o7-windows/`.
+
+**Linux-Container** (`benches/docker/linux.sh`, `MEMORY=4g`, 3 Läufe; WSL2, Docker-VM mit 12 CPUs; PostgreSQL 19 mit `fsync = on`, `synchronous_commit = on`, `wal_sync_method = fdatasync`). Transaktionen/s, Median über 3 Läufe:
+
+| Fall | Clients | mesa_socket | mesa_inproc | postgres | Socket / PG | im Prozess / PG | Socket: Standard / `_g1` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| add_todo | 1 | 489 | 432 | 811 | 0,60 | 0,53 | 1,06 |
+| add_todo | 8 | 1 681 | 1 981 | 3 259 | 0,52 | 0,61 | 3,92 |
+| add_todo | 32 | 5 033 | 4 513 | 12 629 | 0,40 | 0,36 | 11,28 |
+| set_done | 1 | 492 | 408 | 980 | 0,50 | 0,42 | 1,13 |
+| set_done | 8 | 1 751 | 1 642 | 3 867 | 0,45 | 0,42 | 4,26 |
+| set_done | 32 | 4 995 | 4 152 | 14 690 | 0,34 | 0,28 | 12,15 |
+
+`rename_todo` und `delete_todo` liegen gleich: Mesa/PostgreSQL 0,27–0,47; Gruppencommit gegen `_g1` bei 8 Schreibern 3,5–4,8, bei 32 Schreibern 9,2–12,1. Im Prozess kommen bei 8 Schreibern etwa 6,2 und bei 32 Schreibern etwa 30,4 Transaktionen auf einen Commit.
+
+**Windows** (Laptop, NVMe, Energieschema „Ausbalanciert“, am Netz; nur Mesa, 3 Läufe, Standard und `--group-max 1` abwechselnd):
+- Mit 8 Schreibern bringt der Gruppencommit das 1,5- bis 2,6-Fache, mit 32 Schreibern das 2,4- bis 3,2-Fache (bis etwa 5 900 Transaktionen/s über den Socket; im Prozess etwa 30 Transaktionen je Commit).
+- Bei einem Schreiber streuen die Läufe um ±30 %. Ein gezielter Nachlauf (4 Paare, Reihenfolge abwechselnd, `einzeln/summary.md`) ergibt Standard / `--group-max 1` = 0,92–1,10, im Mittel etwa 1,02: **kein Rückschritt** beim einzelnen Schreiber.
+
+**Lesemessungen** von `run.sh` im selben Container, als erster Vergleichswert von O4 unter Linux (`summary.md`): `get_todo` mit einem Client `mesa_socket` 183 000/s, `mesa_shm` 1 063 000/s, `mesa_inproc` 1 405 000/s, PostgreSQL 8 400/s; mit 8 Clients 522 000, 2 057 000, 5 030 000 und 54 000/s. Diese Zahlen sind hier nur abgelegt, nicht bewertet.
+
+### Befunde der Messung
+
+- **B6 – Der Gruppencommit wirkt wie erwartet.** Mit vielen Schreibern teilen sich bis zu 30 Transaktionen einen Commit. Der Durchsatz steigt unter Linux bis zum 12-Fachen, unter Windows bis zum 3,2-Fachen. Ein einzelner Schreiber wird nicht langsamer.
+- **B7 – Die Schreibhypothese ist im Linux-Container verfehlt, in jedem Fall** (Mesa/PostgreSQL 0,27–0,61, Schwelle 0,80), auch beim einzelnen Schreiber und auch mit Gruppencommit. Deutung, nicht bewiesen:
+  - *Ein Schreiber:* Mesa schafft etwa 490 Commits/s (etwa 2 ms je Commit), PostgreSQL etwa 800–1 000 (etwa 1 ms). LMDB synchronisiert je Commit zweimal (Datenseiten, dann Metaseite), PostgreSQL einmal (WAL). Das Verhältnis von etwa 0,5 passt dazu.
+  - *Viele Schreiber:* Ein Gruppencommit mit etwa 30 Transaktionen dauert etwa 6,8 ms, also mehr als dreimal so lange wie ein Einzelcommit. LMDB schreibt beim Commit alle geänderten Seiten verstreut in die Datei, PostgreSQL nur das fortlaufende WAL. Dazu führt der eine Schreibthread die Transaktionen der Gruppe nacheinander aus (CPU je Transaktion im Prozess etwa 90–125 µs, Client eingeschlossen).
+  - Der Container misst die virtuelle Platte von WSL2, nicht nacktes Linux. Unter Windows schafft Mesa allein etwa 2 000 Commits/s; PostgreSQL ist dort nicht gemessen.
+- **B8 – Was die Lücke schließen könnte, ohne die Garantie zu ändern,** ist nicht Teil von O7 und braucht eine Entscheidung: erst messen, wo die Zeit eines Commits bleibt (Datensync, Metasync, Ausführung); dann etwa die Ausführung der Gruppe neben dem Sync des vorigen Commits (Pipelining) oder weniger Seiten je Transaktion. `MDB_NOMETASYNC` gibt nicht dieselbe Garantie (der letzte Commit kann nach einem Absturz fehlen) und scheidet ohne Rückfrage aus. Die Abnahme gehört nach Bauplan auf nacktes Linux.
 
 ## Folgen
 
