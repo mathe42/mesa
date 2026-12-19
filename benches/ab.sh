@@ -64,6 +64,13 @@ git archive "$OLD_COMMIT" | tar -x -C "$OLD_ROOT"
 if [ "${OLD_HARNESS:-new}" = new ]; then
   rm -rf "$OLD_ROOT/benches"
   git archive HEAD benches | tar -x -C "$OLD_ROOT"
+  # A state before O4 has no crates/mesa-shm: the harness of HEAD then
+  # loses its optional dependency on it, and the feature `shm` stays off
+  # (ADR 0022).
+  if [ ! -d "$OLD_ROOT/crates/mesa-shm" ]; then
+    sed -i -e '/^mesa-shm = /d' -e 's/^shm = \["dep:mesa-shm"\]/shm = []/' \
+      "$OLD_ROOT/benches/Cargo.toml"
+  fi
 fi
 
 build() { # <root> <features of benches>
