@@ -10,12 +10,17 @@
 #   PG          conninfo of PostgreSQL; empty: without PostgreSQL and pgbench
 #   BENCH_ARGS  extra arguments for criterion (trial runs: shorter times)
 #   LOAD_ARGS   extra arguments for bench-load
+#   WRITE       1 (default): also bench-load --write (Schreibhypothese, ADR
+#               0023), once as built and once with --group-max 1 (each
+#               transaction its own commit, as before O7); 0: without
+#   WRITE_ARGS  extra arguments for both bench-load --write runs
 #   PGB_WARMUP  seconds of pgbench warm-up (default 5), PGB_SECS (default 10)
 #   PGB_CLIENTS clients for pgbench (default "1 4 8")
 #
 # Builds Mesa and the release server, prepares the data set, checks that
 # all systems return the same rows, records the environment, then runs
-# criterion, bench-load and pgbench RUNS times and writes summary.md.
+# criterion, bench-load, bench-load --write and pgbench RUNS times and
+# writes summary.md.
 set -euo pipefail
 
 OUT="${1:?Aufruf: benches/run.sh <ergebnisverzeichnis>}"
@@ -24,6 +29,8 @@ RUNS="${RUNS:-3}"
 PG="${PG:-}"
 BENCH_ARGS="${BENCH_ARGS:-}"
 LOAD_ARGS="${LOAD_ARGS:-}"
+WRITE="${WRITE:-1}"
+WRITE_ARGS="${WRITE_ARGS:-}"
 PGB_WARMUP="${PGB_WARMUP:-5}"
 PGB_SECS="${PGB_SECS:-10}"
 PGB_CLIENTS="${PGB_CLIENTS:-1 4 8}"
@@ -113,6 +120,7 @@ pgbench_case() {
 
 crit=()
 loads=()
+writes=()
 for i in $(seq 1 "$RUNS"); do
   R="$OUT/run$i"
   mkdir -p "$R"
@@ -132,6 +140,18 @@ for i in $(seq 1 "$RUNS"); do
   "$BIN/bench-load$EXE" --size "$SIZE" "${pgopt[@]}" $LOAD_ARGS | tee "$R/load.tsv"
   loads+=("$R/load.tsv")
 
+  if [ "$WRITE" = 1 ]; then
+    # On fresh copies of the data; PostgreSQL only with $PG (Unix socket).
+    echo "== Lauf $i von $RUNS: bench-load --write"
+    # shellcheck disable=SC2086
+    "$BIN/bench-load$EXE" --write --size "$SIZE" "${pgopt[@]}" $WRITE_ARGS | tee "$R/write.tsv"
+    echo "== Lauf $i von $RUNS: bench-load --write --group-max 1"
+    # shellcheck disable=SC2086
+    "$BIN/bench-load$EXE" --write --group-max 1 --systems mesa_socket,mesa_inproc \
+      --size "$SIZE" $WRITE_ARGS | tee "$R/write-g1.tsv"
+    writes+=("$R/write.tsv" "$R/write-g1.tsv")
+  fi
+
   if [ -n "$PG" ]; then
     echo "== Lauf $i von $RUNS: pgbench"
     {
@@ -144,6 +164,8 @@ for i in $(seq 1 "$RUNS"); do
 done
 
 join() { local IFS=,; echo "$*"; }
+writeopt=()
+if [ "${#writes[@]}" -gt 0 ]; then writeopt=(--write "$(join "${writes[@]}")"); fi
 "$BIN/bench-summary$EXE" --criterion "$(join "${crit[@]}")" --load "$(join "${loads[@]}")" \
-  | tee "$OUT/summary.md"
+  "${writeopt[@]}" | tee "$OUT/summary.md"
 echo "== fertig: $OUT"

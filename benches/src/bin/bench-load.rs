@@ -40,8 +40,9 @@
 //! todo is read back; a difference fails the run. The clients write on
 //! disjoint todos (`mesa_bench::write`). `delete_todo` stops a client when
 //! its todos are used up. `--group-max <n>` passes the limit of a group
-//! commit to Mesa (`1` commits each transaction alone). The line has one
-//! more column, `txns_per_commit` (in the same process; `-` otherwise).
+//! commit to Mesa (`1` commits each transaction alone, as before O7); the
+//! systems are then named `<system>_g<n>`. The line has one more column,
+//! `txns_per_commit` (in the same process; `-` otherwise).
 //!
 //! `bench-load [--size full|tiny] [--dir <pfad>] [--server <exe>]
 //!  [--pg <conninfo>] [--systems a,b] [--cases a,b] [--clients 1,4,8]
@@ -765,6 +766,10 @@ fn write_main(args: &Args, data: &Prepared) -> Result<(), String> {
         for &case in &cases {
             for &n in &clients {
                 let w = measure_write(args, data, &done, system, case, n, &settings)?;
+                let system = match args.get("group-max") {
+                    Some(g) => format!("{system}_g{g}"),
+                    None => system.clone(),
+                };
                 eprintln!(
                     "bench: {system} {} {n}: {} geänderte Aufgaben gelesen, alle wie geschrieben",
                     case.name(),

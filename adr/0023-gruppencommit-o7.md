@@ -81,6 +81,8 @@ Nicht in diesem Schritt; erst nach Freigabe, damit sich die Messungen nicht mit 
 - A/B in derselben Binary: `--group-max 1` gegen den Standard; dazu der Stand vor O7.
 - **PostgreSQL (E8):** dieselben vier Fälle und Clientzahlen, `synchronous_commit = on`, vorbereitete Anweisungen, je Client eigene Aufgaben wie bei Mesa. Jede Messung schreibt in `todos_w`, eine frische Kopie von `todos` mit demselben Schlüssel und Index, danach `VACUUM ANALYZE` und ein Checkpoint. Jede Anweisung ist eine eigene Transaktion und muss genau eine Zeile ändern. Unterschiede, die bleiben: PostgreSQL hat keinen Wiederholungsschutz, keine Tabelle `lists` und vergibt die Schlüssel aus einer Sequenz; Mesa schreibt dazu den Eintrag in `_requests` und prüft die Liste. Gemessen wird im Linux-Container, weil der Rust-Client unter Windows keine Unix-Sockets kann.
 - **Prüfung jeder Messung:** Nach dem Lauf liest `bench-load` jede geänderte oder neue Aufgabe zurück, auf jedem System; eine Abweichung lässt den Lauf scheitern.
+- **Ablauf:** `benches/run.sh` (und damit `benches/docker/linux.sh`) ruft je Lauf `bench-load --write` auf dem vollen Datensatz auf: `postgres`, `mesa_socket` und `mesa_inproc` mit 1, 8 und 32 Clients, danach Mesa noch einmal mit `--group-max 1` als Vergleich vor O7 (Systeme `mesa_socket_g1`, `mesa_inproc_g1`). Abschalten mit `WRITE=0`, weitere Argumente mit `WRITE_ARGS`.
+- **Auswertung:** `bench-summary --write` gibt die Schreibtabelle aus (Transaktionen/s, Spannweite, p50, p99, CPU, Transaktionen je Commit), dazu Mesa geteilt durch PostgreSQL gegen die Schwelle 0,80 und den Gewinn des Gruppencommits gegen `_g1`.
 - Erwartung, nicht Abnahme: bei 1 Schreiber kein Unterschied, bei 8 und 32 Schreibern mehrfacher Durchsatz.
 
 ## Folgen

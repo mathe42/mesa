@@ -9,7 +9,9 @@
 # to benches/results/<name> (default: <datum>-linux). The container is
 # removed at the end; the volume keeps the build and the data for the next
 # run (`docker volume rm mesa-bench` removes it). SIZE, RUNS, BENCH_ARGS,
-# LOAD_ARGS, PGB_WARMUP, PGB_SECS and PGB_CLIENTS are passed on to run.sh.
+# LOAD_ARGS, WRITE, WRITE_ARGS, PGB_WARMUP, PGB_SECS and PGB_CLIENTS are
+# passed on to run.sh; with WRITE=1 (default) it also measures the writes
+# of the Schreibhypothese against PostgreSQL (ADR 0023).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 NAME="${1:-$(date +%F)-linux}"
@@ -27,7 +29,8 @@ docker run -d --name "$CONTAINER" --shm-size=1g \
   -v "$HOST_ROOT:/repo:ro" -v mesa-bench:/work "$IMAGE" > /dev/null
 trap 'docker rm -f -v "$CONTAINER" > /dev/null 2>&1 || true' EXIT
 
-docker exec -e SIZE -e RUNS -e BENCH_ARGS -e LOAD_ARGS -e PGB_WARMUP -e PGB_SECS -e PGB_CLIENTS \
+docker exec -e SIZE -e RUNS -e BENCH_ARGS -e LOAD_ARGS -e WRITE -e WRITE_ARGS \
+  -e PGB_WARMUP -e PGB_SECS -e PGB_CLIENTS \
   "$CONTAINER" bash /repo/benches/docker/measure.sh "$NAME"
 {
   echo "Image: $IMAGE $(docker image inspect --format '{{.Id}}' "$IMAGE")"

@@ -10,9 +10,16 @@
 //!   of p50, p99 and, where `bench-load` measured it, of the CPU time per
 //!   call (ADR 0017).
 //!
+//! - `--write a.tsv,b.tsv`: the output of `bench-load --write`; per system,
+//!   case and number of clients as `--load`, with the median of
+//!   `txns_per_commit`; then the Schreibhypothese: the throughput of each
+//!   Mesa system divided by that of `postgres`, against the threshold 0.80
+//!   (Bauplan), and the effect of the group commit against `_g1` (ADR
+//!   0023).
+//!
 //! Each table is followed by the ratio to `mesa_socket`.
 //!
-//! `bench-summary [--criterion <dirs>] [--load <files>]`
+//! `bench-summary [--criterion <dirs>] [--load <files>] [--write <files>]`
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -235,6 +242,169 @@ fn load_tables(files: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// The threshold of the Schreibhypothese: Mesa at least 80 % of the
+/// throughput of PostgreSQL with `synchronous_commit = on` (Bauplan).
+const WRITE_THRESHOLD: f64 = 0.80;
+
+const WRITE_CASES: [&str; 4] = ["add_todo", "set_done", "rename_todo", "delete_todo"];
+
+/// One line of `bench-load --write`.
+struct Write {
+    calls_per_s: f64,
+    p50: f64,
+    p99: f64,
+    cpu: f64,
+    per_commit: f64,
+}
+
+fn read_write(file: &Path, into: &mut BTreeMap<LoadKey, Vec<Write>>) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with("system"))
+    {
+        let f: Vec<&str> = line.split('\t').collect();
+        let bad = || format!("{}: Zeile `{line}` unlesbar", file.display());
+        if f.len() != 10 {
+            return Err(bad());
+        }
+        let num = |s: &str| -> f64 { s.parse().unwrap_or(f64::NAN) };
+        let clients = f[2].parse().map_err(|_| bad())?;
+        into.entry((f[0].to_string(), f[1].to_string(), clients))
+            .or_default()
+            .push(Write {
+                calls_per_s: num(f[5]),
+                p50: num(f[6]),
+                p99: num(f[7]),
+                cpu: num(f[8]),
+                per_commit: num(f[9]),
+            });
+    }
+    Ok(())
+}
+
+fn write_tables(files: &[PathBuf]) -> Result<(), String> {
+    let mut all: BTreeMap<LoadKey, Vec<Write>> = BTreeMap::new();
+    for f in files {
+        read_write(f, &mut all)?;
+    }
+    if all.is_empty() {
+        return Err("keine Zeilen von bench-load --write gefunden".into());
+    }
+    let mut keys: Vec<&LoadKey> = all.keys().collect();
+    let case_rank = |c: &str| {
+        WRITE_CASES
+            .iter()
+            .position(|x| *x == c)
+            .unwrap_or(WRITE_CASES.len())
+    };
+    keys.sort_by_key(|(s, c, n)| (case_rank(c), *n, rank(s), s.clone()));
+
+    println!("### Schreiben (bench-load --write)");
+    println!();
+    println!(
+        "Transaktionen/s mit synchronem Commit: Median und Spannweite über die Läufe; p50 und p99 \
+         in µs, CPU in µs je Transaktion, Transaktionen je Commit (nur im Prozess): Median über \
+         die Läufe. `_g1`: Mesa mit `--group-max 1`, jede Transaktion ein eigener Commit wie vor O7."
+    );
+    println!();
+    println!(
+        "| Fall | Clients | System | Transaktionen/s | Spannweite | p50 | p99 | CPU | je Commit |"
+    );
+    println!("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    let mut through: BTreeMap<(&str, usize, &str), f64> = BTreeMap::new();
+    for key in &keys {
+        let runs = &all[*key];
+        let median = |f: fn(&Write) -> f64| spread(&runs.iter().map(f).collect::<Vec<_>>());
+        let (tps, lo, hi) = median(|r| r.calls_per_s);
+        through.insert((key.1.as_str(), key.2, key.0.as_str()), tps);
+        println!(
+            "| {} | {} | {} | {} | {} – {} | {} | {} | {} | {} |",
+            key.1,
+            key.2,
+            key.0,
+            fmt(tps, 0),
+            fmt(lo, 0),
+            fmt(hi, 0),
+            fmt(median(|r| r.p50).0, 2),
+            fmt(median(|r| r.p99).0, 2),
+            fmt(median(|r| r.cpu).0, 2),
+            fmt(median(|r| r.per_commit).0, 2)
+        );
+    }
+    println!();
+
+    let cases_clients: Vec<(&str, usize)> = {
+        let mut v: Vec<(&str, usize)> = keys.iter().map(|k| (k.1.as_str(), k.2)).collect();
+        v.dedup();
+        v
+    };
+    let mesa: Vec<&str> = {
+        let mut v: Vec<&str> = keys
+            .iter()
+            .map(|k| k.0.as_str())
+            .filter(|s| s.starts_with("mesa_"))
+            .collect();
+        v.sort_by_key(|s| (rank(s), s.to_string()));
+        v.dedup();
+        v
+    };
+    if keys.iter().any(|k| k.0 == "postgres") {
+        println!(
+            "Schreibhypothese: Durchsatz von Mesa geteilt durch den von PostgreSQL \
+             (`synchronous_commit = on`), Schwelle {WRITE_THRESHOLD:.2}:"
+        );
+        println!();
+        println!("| Fall | Clients | System | Verhältnis | ≥ {WRITE_THRESHOLD:.2} |");
+        println!("| --- | ---: | --- | ---: | --- |");
+        for &(case, n) in &cases_clients {
+            let Some(&pg) = through.get(&(case, n, "postgres")) else {
+                continue;
+            };
+            for system in &mesa {
+                if let Some(&m) = through.get(&(case, n, system)) {
+                    let r = m / pg;
+                    let verdict = if !r.is_finite() {
+                        "–"
+                    } else if r >= WRITE_THRESHOLD {
+                        "ja"
+                    } else {
+                        "**nein**"
+                    };
+                    println!("| {case} | {n} | {system} | {} | {verdict} |", fmt(r, 2));
+                }
+            }
+        }
+        println!();
+    }
+    let grouped: Vec<(&str, String)> = mesa
+        .iter()
+        .filter(|s| !s.contains("_g"))
+        .map(|s| (*s, format!("{s}_g1")))
+        .filter(|(_, g1)| mesa.contains(&g1.as_str()))
+        .collect();
+    if !grouped.is_empty() {
+        println!(
+            "Gruppencommit: Durchsatz mit Standardgrenze geteilt durch den mit `--group-max 1`:"
+        );
+        println!();
+        println!("| Fall | Clients | System | Verhältnis |");
+        println!("| --- | ---: | --- | ---: |");
+        for &(case, n) in &cases_clients {
+            for (system, g1) in &grouped {
+                if let (Some(&a), Some(&b)) = (
+                    through.get(&(case, n, *system)),
+                    through.get(&(case, n, g1.as_str())),
+                ) {
+                    println!("| {case} | {n} | {system} | {} |", fmt(a / b, 2));
+                }
+            }
+        }
+        println!();
+    }
+    Ok(())
+}
+
 fn paths(arg: Option<&str>) -> Vec<PathBuf> {
     arg.map(|a| {
         a.split(',')
@@ -247,17 +417,23 @@ fn paths(arg: Option<&str>) -> Vec<PathBuf> {
 
 fn main() -> std::process::ExitCode {
     run_main("bench-summary", || {
-        let args = Args::parse(&["criterion", "load"])?;
+        let args = Args::parse(&["criterion", "load", "write"])?;
         let criterion = paths(args.get("criterion"));
         let load = paths(args.get("load"));
-        if criterion.is_empty() && load.is_empty() {
-            return Err("nichts zu tun: --criterion <dirs> und/oder --load <files>".into());
+        let write = paths(args.get("write"));
+        if criterion.is_empty() && load.is_empty() && write.is_empty() {
+            return Err(
+                "nichts zu tun: --criterion <dirs>, --load <files> und/oder --write <files>".into(),
+            );
         }
         if !criterion.is_empty() {
             criterion_tables(&criterion)?;
         }
         if !load.is_empty() {
             load_tables(&load)?;
+        }
+        if !write.is_empty() {
+            write_tables(&write)?;
         }
         Ok(())
     })
