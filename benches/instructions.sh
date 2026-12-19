@@ -60,6 +60,12 @@ done
 # series: GitHub shows at most ten annotations of a kind per step
 # (ADR 0021). And as a table in the summary of the run.
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  # The machine the counts come from: a jump of the counts can then be told
+  # apart from a change of the runner's CPU (glibc picks memcmp/memcpy
+  # variants by CPU, ADR 0022).
+  cpu="$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2> /dev/null | head -1)"
+  vg="$(valgrind --version 2> /dev/null)"
+  echo "::notice title=instructions-umgebung::CPU ${cpu:-unbekannt}; ${vg:-valgrind ?}"
   echo "::notice title=instructions::${report}"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
